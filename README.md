@@ -125,6 +125,14 @@ WB_TEST_BASE=http://127.0.0.1:7863 WB_TEST_KEY=test_key \
 
 CI：推送 `v*` 标签会触发 `.github/workflows/android-release.yml`，自动构建并创建 Release。
 
+### 发版流程
+
+1. 改 `pubspec.yaml` 的 `version`（如 `1.0.1+2`）；
+2. 改 `update.json`：`version` / `versionCode` / `date` / `size` / `changelog`（重要条目 `"highlight": true` 会高亮）；
+3. `git commit` 后打标签 `git tag v1.0.1 && git push origin main --tags`；
+4. CI 构建并发布 Release；手动发版则把 `wb-panel-x.y.z.apk` 传上去，再把 `apk_url` 改成新地址；
+5. 老版本 App 下次打开会自动读到 `update.json` 并弹窗提示更新。
+
 ---
 
 ## 目录结构

@@ -116,6 +116,13 @@ flutter build apk --release
 flutter test test/screenshots_test.dart --update-goldens
 ```
 
+联调测试（对着真的面板跑，校验接口字段映射，默认跳过）：
+
+```bash
+WB_TEST_BASE=http://127.0.0.1:7863 WB_TEST_KEY=test_key \
+  flutter test test/api_live_test.dart
+```
+
 CI：推送 `v*` 标签会触发 `.github/workflows/android-release.yml`，自动构建并创建 Release。
 
 ---

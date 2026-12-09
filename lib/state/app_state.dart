@@ -1,0 +1,404 @@
+import 'package:flutter/material.dart';
+
+import '../core/api.dart';
+import '../core/models.dart';
+import '../core/store.dart';
+import '../services/widget_bridge.dart';
+import 'capacity.dart';
+
+/// 全局应用状态：站点、数据缓存、首页布局与偏好。
+class AppState extends ChangeNotifier {
+  // ---- 站点 ----
+  List<Site> sites = [];
+  Site? site;
+  ApiClient? api;
+
+  // ---- 数据 ----
+  Overview overview = Overview.empty;
+  UsageData todayUsage = UsageData.empty;
+  UsageData weekUsage = UsageData.empty;
+  RequestMetrics metrics = RequestMetrics.empty;
+  List<AiModel> models = [];
+  List<RequestEvent> requestLogs = [];
+
+  bool booted = false;
+  bool refreshing = false;
+  bool authFailed = false;
+  String? error;
+  DateTime? updatedAt;
+
+  final Map<String, UsageData> _usageCache = {};
+
+  /// 仅测试 / 截图使用：按区间直接注入数据，避免真实网络请求。
+  final Map<String, UsageData> debugUsageCache = {};
+
+  // ---- 偏好 ----
+  List<HomeSection> homeOrder = HomeSection.values;
+  Set<HomeSection> hiddenSections = {};
+  ThemeMode themeMode = ThemeMode.system;
+  int widgetInterval = 30;
+  bool backgroundEnabled = true;
+  bool notifyEnabled = true;
+  int notifyRate = 80;
+  bool autoUpdate = true;
+  bool notificationsGranted = false;
+  String capacityModel = '';
+
+  int requestLimit = 200;
+
+  bool get hasSite => site != null;
+  bool get hasData => updatedAt != null;
+  bool get isTodayFresh {
+    final t = updatedAt;
+    if (t == null) return false;
+    final now = DateTime.now();
+    return t.year == now.year && t.month == now.month && t.day == now.day;
+  }
+
+  List<HomeSection> get visibleSections =>
+      homeOrder.where((s) => !hiddenSections.contains(s)).toList();
+
+  CapacityEstimate get capacity {
+    final id = capacityModel.isNotEmpty
+        ? capacityModel
+        : CapacityEstimate.pickDefaultModel(
+            todayUsage,
+            overview,
+            models.map((m) => m.bareId).toList(),
+          );
+    if (id.isEmpty) {
+      return const CapacityEstimate(modelId: '');
+    }
+    return CapacityEstimate.compute(
+      overview: overview,
+      today: todayUsage,
+      modelId: id,
+    );
+  }
+
+  Future<void> bootstrap() async {
+    await Store.init();
+    sites = Store.loadSites();
+    await Store.loadKeys(sites);
+    homeOrder = Store.homeOrder();
+    hiddenSections = Store.homeHidden();
+    themeMode = Store.themeMode();
+    widgetInterval = Store.widgetInterval();
+    backgroundEnabled = Store.backgroundEnabled();
+    notifyEnabled = Store.notifyEnabled();
+    notifyRate = Store.notifyRate();
+    autoUpdate = Store.autoUpdate();
+    capacityModel = Store.capacityModel() ?? '';
+    notificationsGranted = await WidgetBridge.hasNotificationPermission();
+
+    final currentId = Store.currentSiteId();
+    if (sites.isNotEmpty) {
+      site = sites.firstWhere(
+        (s) => s.id == currentId,
+        orElse: () => sites.first,
+      );
+      api = ApiClient(baseUrl: site!.baseUrl, apiKey: site!.apiKey);
+    }
+    booted = true;
+    notifyListeners();
+
+    if (site != null) {
+      await refresh(silent: true);
+      await syncNative();
+    }
+  }
+
+  // ---------- 站点管理 ----------
+
+  Future<Overview> testSite(String baseUrl, String key) async {
+    final client = ApiClient(baseUrl: baseUrl, apiKey: key);
+    return client.testConnection();
+  }
+
+  Future<void> addSite(Site newSite, {bool makeCurrent = true}) async {
+    sites.add(newSite);
+    await Store.saveSites(sites);
+    if (makeCurrent || site == null) {
+      await switchSite(newSite.id);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateSite(Site updated) async {
+    final idx = sites.indexWhere((s) => s.id == updated.id);
+    if (idx < 0) return;
+    sites[idx] = updated;
+    await Store.saveSites(sites);
+    if (site?.id == updated.id) {
+      site = updated;
+      api = ApiClient(baseUrl: updated.baseUrl, apiKey: updated.apiKey);
+      await refresh();
+      await syncNative();
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteSite(String id) async {
+    sites.removeWhere((s) => s.id == id);
+    await Store.saveSites(sites);
+    if (site?.id == id) {
+      site = sites.isEmpty ? null : sites.first;
+      api = site == null ? null : ApiClient(baseUrl: site!.baseUrl, apiKey: site!.apiKey);
+      await Store.setCurrentSite(site?.id ?? '');
+      _resetData();
+      if (site != null) await refresh();
+    }
+    notifyListeners();
+  }
+
+  Future<void> switchSite(String id) async {
+    final target = sites.where((s) => s.id == id).firstOrNull;
+    if (target == null) return;
+    site = target;
+    api = ApiClient(baseUrl: target.baseUrl, apiKey: target.apiKey);
+    await Store.setCurrentSite(id);
+    _resetData();
+    notifyListeners();
+    await refresh();
+    await syncNative();
+  }
+
+  void _resetData() {
+    overview = Overview.empty;
+    todayUsage = UsageData.empty;
+    weekUsage = UsageData.empty;
+    metrics = RequestMetrics.empty;
+    requestLogs = [];
+    models = [];
+    updatedAt = null;
+    authFailed = false;
+    error = null;
+    _usageCache.clear();
+  }
+
+  // ---------- 数据刷新 ----------
+
+  Future<void> refresh({bool silent = false}) async {
+    final client = api;
+    if (client == null || refreshing) return;
+    refreshing = true;
+    if (!silent) notifyListeners();
+    try {
+      final results = await Future.wait([
+        client.overview(),
+        client.usage(preset: RangePreset.today),
+        client.usage(preset: RangePreset.d7),
+        client.requestMetrics(),
+      ]);
+      overview = results[0] as Overview;
+      todayUsage = results[1] as UsageData;
+      weekUsage = results[2] as UsageData;
+      metrics = results[3] as RequestMetrics;
+      _usageCache[RangePreset.today.name] = todayUsage;
+      _usageCache[RangePreset.d7.name] = weekUsage;
+      updatedAt = DateTime.now();
+      authFailed = false;
+      error = null;
+      // 模型目录要打上游，失败不影响主数据
+      try {
+        final list = await client.models();
+        if (list.isNotEmpty) models = list;
+      } catch (_) {}
+      if (capacityModel.isEmpty) {
+        capacityModel = CapacityEstimate.pickDefaultModel(
+          todayUsage,
+          overview,
+          models.map((m) => m.bareId).toList(),
+        );
+      }
+    } on AuthException {
+      authFailed = true;
+      error = '密钥无效，请重新配置';
+    } on ApiException catch (e) {
+      error = e.message;
+    } catch (e) {
+      error = '加载失败：$e';
+    } finally {
+      refreshing = false;
+      notifyListeners();
+      if (updatedAt != null) await syncNative();
+    }
+  }
+
+  Future<UsageData> usageFor(RangePreset preset, {bool force = false}) async {
+    final injected = debugUsageCache[preset.name];
+    if (injected != null) return injected;
+    final cached = _usageCache[preset.name];
+    if (cached != null && !force) return cached;
+    final client = api;
+    if (client == null) return UsageData.empty;
+    final data = await client.usage(preset: preset);
+    _usageCache[preset.name] = data;
+    return data;
+  }
+
+  Future<void> loadRequests({int? limit}) async {
+    final client = api;
+    if (client == null) return;
+    if (limit != null) requestLimit = limit;
+    try {
+      final list = await client.requestLogs(limit: requestLimit);
+      requestLogs = list.isNotEmpty ? list : metrics.recent;
+    } on ApiException catch (e) {
+      error = e.message;
+    }
+    notifyListeners();
+  }
+
+  Future<void> loadMoreRequests() async {
+    final next = switch (requestLimit) {
+      <= 200 => 500,
+      <= 500 => 1000,
+      _ => 1000,
+    };
+    if (next == requestLimit) return;
+    await loadRequests(limit: next);
+  }
+
+  // ---------- 账号运维 ----------
+
+  Future<String?> accountAction(String uid, String action) async {
+    final client = api;
+    if (client == null) return '未配置站点';
+    try {
+      await client.accountAction(uid, action);
+      await refresh(silent: true);
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  Future<String?> checkinAll() async {
+    final client = api;
+    if (client == null) return '未配置站点';
+    try {
+      await client.checkinAll();
+      await refresh(silent: true);
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  // ---------- 首页布局 ----------
+
+  Future<void> moveSection(int oldIndex, int newIndex) async {
+    final visible = visibleSections;
+    if (oldIndex < 0 || oldIndex >= visible.length) return;
+    final moved = visible[oldIndex];
+    visible.removeAt(oldIndex);
+    final insertAt = newIndex > oldIndex ? newIndex - 1 : newIndex;
+    visible.insert(insertAt.clamp(0, visible.length), moved);
+    // 把不可见模块按原顺序补回尾部，保证顺序数据完整
+    final rest = homeOrder.where((s) => hiddenSections.contains(s));
+    homeOrder = [...visible, ...rest];
+    await Store.saveHomeOrder(homeOrder);
+    notifyListeners();
+  }
+
+  Future<void> setSectionHidden(HomeSection section, bool hidden) async {
+    if (hidden) {
+      hiddenSections.add(section);
+    } else {
+      hiddenSections.remove(section);
+    }
+    await Store.saveHomeHidden(hiddenSections);
+    notifyListeners();
+  }
+
+  Future<void> resetHomeLayout() async {
+    homeOrder = HomeSection.values;
+    hiddenSections = {};
+    await Store.saveHomeOrder(homeOrder);
+    await Store.saveHomeHidden(hiddenSections);
+    notifyListeners();
+  }
+
+  Future<void> setCapacityModel(String id) async {
+    capacityModel = id;
+    await Store.setCapacityModel(id);
+    notifyListeners();
+    await syncNative();
+  }
+
+  // ---------- 偏好设置 ----------
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    themeMode = mode;
+    await Store.setThemeMode(mode);
+    notifyListeners();
+  }
+
+  Future<void> setWidgetInterval(int minutes) async {
+    widgetInterval = minutes;
+    await Store.setWidgetInterval(minutes);
+    notifyListeners();
+    await syncNative();
+  }
+
+  Future<void> setBackgroundEnabled(bool v) async {
+    backgroundEnabled = v;
+    await Store.setBackgroundEnabled(v);
+    notifyListeners();
+    await syncNative();
+  }
+
+  Future<void> setNotifyEnabled(bool v) async {
+    notifyEnabled = v;
+    await Store.setNotifyEnabled(v);
+    notifyListeners();
+    await syncNative();
+  }
+
+  Future<void> setNotifyRate(int v) async {
+    notifyRate = v;
+    await Store.setNotifyRate(v);
+    notifyListeners();
+    await syncNative();
+  }
+
+  Future<void> setAutoUpdate(bool v) async {
+    autoUpdate = v;
+    await Store.setAutoUpdate(v);
+    notifyListeners();
+  }
+
+  Future<bool> requestNotifications() async {
+    final ok = await WidgetBridge.requestNotificationPermission();
+    notificationsGranted = ok;
+    notifyListeners();
+    await syncNative();
+    return ok;
+  }
+
+  Future<void> syncNative() async {
+    final s = site;
+    if (s == null) return;
+    await WidgetBridge.configure(
+      site: s,
+      intervalMinutes: widgetInterval,
+      background: backgroundEnabled,
+      notify: notifyEnabled,
+      notifyRate: notifyRate,
+      notificationsGranted: notificationsGranted,
+    );
+    if (updatedAt != null) {
+      final cap = capacity;
+      await WidgetBridge.pushSnapshot(
+        site: s,
+        overview: overview,
+        today: todayUsage,
+        modelId: cap.modelId,
+        capacityTokens: cap.tokens,
+        usedTokens: cap.usedTokens,
+      );
+    }
+  }
+}

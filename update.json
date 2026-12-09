@@ -1,0 +1,43 @@
+{
+  "version": "1.0.0",
+  "versionCode": 1,
+  "min_supported": 1,
+  "date": "2026-12-09",
+  "apk_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/download/v1.0.0/wb-panel-1.0.0.apk",
+  "release_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/tag/v1.0.0",
+  "size": 24500000,
+  "notes": "首个正式版：原生安卓客户端，支持总览 / 用量 / 请求 / 账号 / 多站 / 小组件 / 后台通知 / 应用内更新。",
+  "changelog": [
+    {
+      "type": "feature",
+      "text": "首个正式版：账号池总览、模型可用量估算、用量趋势一屏掌握",
+      "highlight": true
+    },
+    {
+      "type": "feature",
+      "text": "新增 3 种桌面小组件（账号概览 / 今日用量 / 模型可用量），支持 15 分钟–12 小时刷新",
+      "highlight": true
+    },
+    {
+      "type": "feature",
+      "text": "后台自动刷新 + 紧急通知：账号全挂、成功率跌破阈值、过半账号冷却时推送提醒",
+      "highlight": true
+    },
+    {
+      "type": "feature",
+      "text": "多站管理：导航栏一键切换，地球按钮打开网页版"
+    },
+    {
+      "type": "feature",
+      "text": "应用内更新：内置 gh-proxy 加速下载，更新内容重点高亮"
+    },
+    {
+      "type": "ui",
+      "text": "Material 3 深色/浅色主题，页面标题进入导航栏，所有列表支持下拉刷新"
+    },
+    {
+      "type": "perf",
+      "text": "首页卡片长按拖动排序，布局编辑器移至设置，减少首页占用"
+    }
+  ]
+}

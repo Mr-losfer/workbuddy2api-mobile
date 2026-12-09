@@ -1,0 +1,152 @@
+# WorkBuddy 面板 · Android
+
+**workbuddy2api-panel 的原生安卓客户端** —— 打开即连，随时随地看账号池、用量、请求明细；支持桌面小组件、后台刷新与异常通知。
+
+> 后端项目：[yreidev/workbuddy2api-panel](https://github.com/yreidev/workbuddy2api-panel)（AGPL-3.0）。
+> 本仓库只包含客户端，通过 `/panel/api/*` 与你的面板通信，不内置任何服务端逻辑。
+
+![Flutter](https://img.shields.io/badge/Flutter-3.24-02569B?logo=flutter&logoColor=white)
+![Android](https://img.shields.io/badge/Android-6.0%2B-3DDC84?logo=android&logoColor=white)
+![Material 3](https://img.shields.io/badge/Material-3-7C4DFF)
+![License](https://img.shields.io/badge/License-MIT-blue)
+
+---
+
+## 截图
+
+| 总览 | 用量 |
+| --- | --- |
+| ![总览](docs/screenshots/01_home.png) | ![用量](docs/screenshots/02_usage.png) |
+
+| 请求明细 | 账号 |
+| --- | --- |
+| ![请求](docs/screenshots/03_requests.png) | ![账号](docs/screenshots/04_accounts.png) |
+
+| 设置 | 首次配置 |
+| --- | --- |
+| ![设置](docs/screenshots/05_settings.png) | ![引导](docs/screenshots/06_onboarding.png) |
+
+| 模型目录 | 应用内更新 |
+| --- | --- |
+| ![模型](docs/screenshots/07_models.png) | ![更新](docs/screenshots/08_update.png) |
+
+---
+
+## 功能
+
+### 数据总览
+- **模型可用量**：按选定模型的实测单价（`model_costs`）折算全站剩余积分能产出多少 token，展示「预计 X 亿 token / 今日已用 Y」、可撑天数与中位单价。
+- **账号概览**：总数、健康、冷却、暂停、禁用、并发、黏性会话与版本号，一条分布条看清池子状态。
+- **用量趋势**：今日 token 与近 7 天曲线，成功率 / 延迟 / 缓存命中 / 平均速度。
+- **模型消耗 / 账号健康 / 最近请求 / 模型限流**：首页即可扫一眼。
+- 卡片**长按拖动排序**，布局编辑器挪到了设置页，不再占用首页空间。
+
+### 用量分析
+- 今天 / 24 小时 / 3 天 / 7 天 / 30 天 / 全部历史。
+- 按模型、账号、密钥三个维度聚合，含占比条、请求数、积分。
+- 所有页面**下拉刷新**，不再需要单独的刷新按钮。
+
+### 请求明细
+- 默认展示最近请求，支持关键字搜索（模型 / 账号 / IP / UA / 请求 ID）与结果筛选。
+- 点击查看完整明细：状态、耗时、TTFB、token、积分、缓存命中、密钥、代理、UA、错误原因。
+- 分页加载至最近 1000 条。
+
+### 账号运维
+- 搜索 + 状态筛选（正常 / 冷却 / 暂停 / 禁用）。
+- 单号操作：刷新余额、签到、暂停 / 恢复选号、解冻、禁用。
+- 一键全量签到。
+
+### 多站管理
+- 导航栏站点胶囊按钮快速切换；密钥分站保存，写入系统 KeyStore。
+- 导航栏地球按钮用内置浏览器直接打开当前站点的网页版。
+
+### 桌面小组件（3 种）
+| 组件 | 内容 |
+| --- | --- |
+| 账号概览 `4×2` | 健康 / 总数、冷却·暂停·禁用、健康度进度条 |
+| 今日用量 `4×2` | 今日 token、请求数、成功率 |
+| 模型可用量 `2×2` | 选定模型的预计可用 token 与已用比例 |
+
+- 刷新频率可在设置里选 15 分钟 / 30 分钟 / 1 小时 / 3 小时 / 6 小时 / 12 小时。
+- 数据由 WorkManager 在后台拉取，App 不打开也会更新（受系统省电策略影响）。
+
+### 后台与通知
+- 后台自动刷新开关；关闭后不产生任何后台网络请求。
+- 紧急通知：账号全部不可用、成功率低于阈值（默认 80%）、超过 60% 账号冷却时推送高优先级通知，同一告警 30 分钟内不重复。
+
+### 应用内更新
+- 启动时自动检查 GitHub 仓库的 `update.json`，有新版弹窗展示版本号与更新内容，**重点条目高亮**。
+- 内置下载（默认走 `gh-proxy.com` 加速，失败自动回退直连）→ 调起系统安装器。
+- 可跳过某个版本；设置页可手动检查。
+
+### 体验
+- Material 3 + Material You 动态取色，深色优先，浅色可用。
+- 数字等宽、卡片渐变、微动效与骨架屏；页面标题统一放在导航栏。
+
+---
+
+## 安装
+
+1. 到 [Releases](https://github.com/Mr-losfer/workbuddy2api-mobile/releases) 下载最新的 `wb-panel-x.y.z.apk`。
+2. 允许「安装未知应用」后安装（Android 8.0+ 会引导授权）。
+3. 首次打开填写：
+   - **面板域名**：如 `https://panel.example.com`（可带端口；`http://` 也支持）
+   - **访问密钥**：即后端 `config.json` 里的 `api_key`；未启用鉴权可留空
+4. 连接成功后进入总览。
+
+> 应用不经过任何第三方服务器，所有请求直连你的面板；密钥保存在本机 KeyStore。
+
+---
+
+## 构建
+
+环境：Flutter 3.24.5 / Dart 3.5.4、JDK 17、Android SDK 34。
+
+```bash
+flutter pub get
+flutter build apk --release
+# 产物：build/app/outputs/flutter-apk/app-release.apk
+```
+
+签名配置在 `android/key.properties`，证书在 `android/keystore/`（**仓库内自带，用于保证升级签名一致**；自行分发请替换为你自己的证书）。
+
+生成截图（golden test，需要 `test/fonts/NotoSansSC-Regular.otf`）：
+
+```bash
+flutter test test/screenshots_test.dart --update-goldens
+```
+
+CI：推送 `v*` 标签会触发 `.github/workflows/android-release.yml`，自动构建并创建 Release。
+
+---
+
+## 目录结构
+
+```
+lib/
+├── core/          # API 客户端、数据模型、本地存储、格式化
+├── services/      # 应用更新、原生桥（小组件 / 通知 / 安装器）
+├── state/         # 全局状态、可用量估算
+└── ui/
+    ├── pages/     # 总览 / 用量 / 请求 / 账号 / 设置 / 站点 / 模型 / 更新
+    ├── widgets/   # 卡片、图表、通用组件
+    └── theme/     # Material 3 主题与语义色
+android/
+└── app/src/main/kotlin/.../WbWidgets.kt   # 小组件、后台任务、通知
+```
+
+---
+
+## 致谢
+
+- 后端与 Web 面板：[**@yreidev / workbuddy2api-panel**](https://github.com/yreidev/workbuddy2api-panel)，本项目的所有数据接口都来自它。请先给原项目点一个 Star。
+- [Flutter](https://flutter.dev) · [fl_chart](https://github.com/imaNNeo/fl_chart) · [dio](https://github.com/cfug/dio) · [webview_flutter](https://pub.dev/packages/webview_flutter)
+- 图标与字体：Material Symbols、Noto Sans CJK
+
+## 免责声明
+
+本项目是第三方客户端，与 WorkBuddy 官方无关；请遵守你所在地区的法律法规与上游服务条款。后端能力与数据口径以原项目为准。
+
+## License
+
+客户端代码 MIT；后端项目为 AGPL-3.0，二者独立分发。

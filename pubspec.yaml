@@ -1,0 +1,33 @@
+name: wb_panel
+description: "WorkBuddy2API 面板的原生安卓客户端"
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.5.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  provider: ^6.1.2
+  dio: ^5.7.0
+  fl_chart: ^0.69.0
+  flutter_animate: ^4.5.0
+  shared_preferences: ^2.3.2
+  flutter_secure_storage: ^9.2.2
+  webview_flutter: ^4.10.0
+  package_info_plus: ^8.1.0
+  intl: ^0.19.0
+  url_launcher: ^6.3.1
+  path_provider: ^2.1.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/

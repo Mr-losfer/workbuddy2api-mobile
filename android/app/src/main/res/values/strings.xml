@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WorkBuddy 面板</string>
+    <string name="widget_overview_desc">账号总数、健康、冷却与禁用一览</string>
+    <string name="widget_usage_desc">今日 token、请求数与成功率</string>
+    <string name="widget_capacity_desc">选定模型的全站预计可用 token</string>
+</resources>

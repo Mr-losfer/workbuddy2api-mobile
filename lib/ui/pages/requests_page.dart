@@ -409,16 +409,21 @@ void showRequestDetail(BuildContext context, RequestEvent e) {
                 ),
               ),
             MetricRow(label: '时间', value: Fmt.dateTime(e.time)),
+            if (e.target != null) MetricRow(label: '平台', value: platformName(e.target)),
             MetricRow(label: '账号', value: e.account ?? e.accountId ?? '—'),
             MetricRow(label: '耗时', value: '${Fmt.ms(e.durationMs)}  ·  首字 ${Fmt.ms(e.ttfbMs)}'),
             MetricRow(label: 'Token', value: '入 ${Fmt.count(e.promptTokens)} / 出 ${Fmt.count(e.completionTokens)}'),
             MetricRow(
               label: '积分',
-              value: e.creditKnown ? Fmt.credit(e.credit) : '未返回',
+              value: e.creditKnown
+                  ? '${Fmt.credit(e.credit)}${e.creditUnit != null ? ' ${e.creditUnit}' : ''}'
+                  : '未返回',
             ),
             MetricRow(
               label: '缓存命中',
-              value: e.cacheRate == null ? '—' : Fmt.pct(e.cacheRate),
+              value: e.cacheRate == null
+                  ? '—'
+                  : '${Fmt.pct(e.cacheRate)} · 命中 ${Fmt.count(e.cacheHitTokens)} / 未命中 ${Fmt.count(e.cacheMissTokens)}',
             ),
             MetricRow(label: '密钥', value: e.apiKey ?? '—'),
             MetricRow(label: '来源 IP', value: e.clientIp ?? '—'),

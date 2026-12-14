@@ -18,6 +18,7 @@ class ModelsPage extends StatefulWidget {
 
 class _ModelsPageState extends State<ModelsPage> {
   final TextEditingController _search = TextEditingController();
+  String _target = '';
 
   @override
   void dispose() {
@@ -36,7 +37,12 @@ class _ModelsPageState extends State<ModelsPage> {
     }
 
     final q = _search.text.trim().toLowerCase();
+    final targets = <String>[];
+    for (final m in state.models) {
+      if (m.targetId.isNotEmpty && !targets.contains(m.targetId)) targets.add(m.targetId);
+    }
     final models = state.models
+        .where((m) => _target.isEmpty || m.targetId == _target)
         .where((m) => q.isEmpty || m.id.toLowerCase().contains(q) || (m.vendor ?? '').toLowerCase().contains(q))
         .toList();
 
@@ -70,6 +76,16 @@ class _ModelsPageState extends State<ModelsPage> {
               ),
             ),
           ),
+          if (targets.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: FilterChips<String>(
+                values: ['', ...targets],
+                selected: _target,
+                labelOf: (t) => t.isEmpty ? '全部平台' : platformName(t),
+                onSelect: (t) => setState(() => _target = t),
+              ),
+            ),
           Expanded(
             child: RefreshIndicator(
               onRefresh: () => state.refresh(silent: true),
@@ -147,6 +163,12 @@ class _ModelsPageState extends State<ModelsPage> {
                                 spacing: 6,
                                 runSpacing: 6,
                                 children: [
+                                  if (m.targetId.isNotEmpty)
+                                    Pill(
+                                      label: m.platformLabel,
+                                      dense: true,
+                                      color: colors.info,
+                                    ),
                                   if (m.vendor != null) Pill(label: m.vendor!, dense: true),
                                   if (m.credits != null)
                                     Pill(

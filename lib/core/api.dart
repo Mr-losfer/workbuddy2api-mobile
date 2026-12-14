@@ -196,7 +196,67 @@ class ApiClient {
     await _post('accounts/$uid/$action');
   }
 
-  Future<void> checkinAll() async => _post('checkin_all');
+  Future<void> checkinAll() async {
+    await _post('checkin_all');
+  }
+
+  /// 修改账号备注（传空字符串即清除）。
+  Future<void> accountNote(String uid, String note) async {
+    await _post('accounts/$uid/note', data: {'note': note});
+  }
+
+  /// 修改账号优先级（0～99，越小越先用）。
+  Future<void> accountPriority(String uid, int priority) async {
+    await _post('accounts/$uid/priority', data: {'priority': priority});
+  }
+
+  /// 单号测活：发一条最短的真实对话，返回 {result, reply}。
+  Future<dynamic> accountLiveness(String uid) async {
+    return _post('accounts/$uid/liveness', data: const {});
+  }
+
+  // ---------- 平台账号（Trae / Qoder / 商汤小浣熊，1.16.0-beta.12+） ----------
+
+  Future<ProvidersData> providers() async {
+    final data = await _get('providers');
+    if (data is! Map<String, dynamic>) throw ApiException('返回格式异常');
+    return ProvidersData.fromJson(data);
+  }
+
+  /// 单号操作：liveness / quota / checkin / raccoon/mobile-reward
+  Future<dynamic> providerAction(String id, String action, {Map<String, dynamic>? body}) async {
+    return _post('providers/accounts/${Uri.encodeComponent(id)}/$action', data: body ?? const {});
+  }
+
+  /// 批量操作：liveness / checkin
+  Future<dynamic> providerBatch(List<String> ids, String action) async {
+    return _post('providers/batch', data: {'ids': ids, 'action': action});
+  }
+
+  // ---------- 积分与日志 ----------
+
+  Future<PackagesData> packages() async {
+    final data = await _get('packages');
+    if (data is! Map<String, dynamic>) throw ApiException('返回格式异常');
+    return PackagesData.fromJson(data);
+  }
+
+  Future<CreditLogData> creditLog({int limit = 200, String? uid, String? source}) async {
+    final data = await _get('credit_log', query: {
+      'limit': limit,
+      if (uid != null && uid.isNotEmpty) 'uid': uid,
+      if (source != null && source.isNotEmpty) 'source': source,
+    });
+    if (data is! Map<String, dynamic>) throw ApiException('返回格式异常');
+    return CreditLogData.fromJson(data);
+  }
+
+  Future<List<LogEntry>> logs() async {
+    final data = await _get('logs');
+    final list = data is Map<String, dynamic> ? data['entries'] : null;
+    if (list is! List) return const [];
+    return list.whereType<Map<String, dynamic>>().map(LogEntry.fromJson).toList();
+  }
 
   /// 连通性测试：返回站点版本号与账号数。
   Future<Overview> testConnection() => overview();

@@ -9,8 +9,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wb_panel/core/models.dart';
 import 'package:wb_panel/services/update_service.dart';
 import 'package:wb_panel/state/app_state.dart';
+import 'package:wb_panel/ui/pages/accounts_page.dart';
+import 'package:wb_panel/ui/pages/credits_page.dart';
+import 'package:wb_panel/ui/pages/logs_page.dart';
 import 'package:wb_panel/ui/pages/models_page.dart';
 import 'package:wb_panel/ui/pages/onboarding_page.dart';
+import 'package:wb_panel/ui/pages/providers_page.dart';
 import 'package:wb_panel/ui/pages/settings_page.dart';
 import 'package:wb_panel/ui/pages/shell_page.dart';
 import 'package:wb_panel/ui/pages/update_sheet.dart';
@@ -53,6 +57,12 @@ AppState _seed() {
   state.notificationsGranted = true;
   state.debugUsageCache[RangePresetStrings.today] = mockToday();
   state.debugUsageCache[RangePresetStrings.d7] = mockWeek();
+  state.debugInjected = true;
+  state.providersData = mockProviders();
+  state.providersLoaded = true;
+  state.debugPackages = mockPackages();
+  state.debugCreditLog = mockCreditLog();
+  state.debugLogs = mockLogs();
   return state;
 }
 
@@ -112,7 +122,7 @@ ThemeData _withFont(ThemeData base) {
   );
 }
 
-Future<void> _shoot(WidgetTester tester, Widget app, String name) async {
+Future<void> _shoot(WidgetTester tester, Widget app, String name, {Future<void> Function()? after}) async {
   tester.view.physicalSize = const Size(1170, 2532);
   tester.view.devicePixelRatio = 3.0;
   addTearDown(tester.view.reset);
@@ -120,6 +130,10 @@ Future<void> _shoot(WidgetTester tester, Widget app, String name) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 700));
   await tester.pump(const Duration(milliseconds: 150));
+  if (after != null) {
+    await after();
+    await tester.pump(const Duration(milliseconds: 500));
+  }
   await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/$name.png'));
 }
 
@@ -204,5 +218,43 @@ void main() {
       ),
     );
     await _shoot(tester, app, '09_home_light');
+  });
+
+  testWidgets('10 providers', (tester) async {
+    await _shoot(tester, _frame(_seed(), const ProvidersPage()), '10_providers');
+  });
+
+  testWidgets('11 credits packages', (tester) async {
+    await _shoot(tester, _frame(_seed(), const CreditsPage()), '11_credits');
+  });
+
+  testWidgets('12 credit log', (tester) async {
+    await _shoot(
+      tester,
+      _frame(_seed(), const CreditsPage()),
+      '12_credit_log',
+      after: () async {
+        await tester.tap(find.text('积分流水'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      },
+    );
+  });
+
+  testWidgets('13 logs', (tester) async {
+    await _shoot(tester, _frame(_seed(), const LogsPage()), '13_logs');
+  });
+
+  testWidgets('14 account sheet', (tester) async {
+    await _shoot(
+      tester,
+      _frame(_seed(), const Scaffold(body: AccountsPage())),
+      '14_account_sheet',
+      after: () async {
+        await tester.tap(find.text('Lin').first);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      },
+    );
   });
 }

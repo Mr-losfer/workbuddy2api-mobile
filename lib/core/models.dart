@@ -8,6 +8,47 @@ bool _b(dynamic v) => v == true;
 String? _s(dynamic v) => v is String && v.isNotEmpty ? v : null;
 List<dynamic> _l(dynamic v) => v is List ? v : const [];
 
+/// 上游平台（target）中文名，与 Web 面板 `lib/targets.ts` 保持一致。
+/// 同时兼容账号的 realm（cn / global）。
+String platformName(String? target) {
+  if (target == null || target.isEmpty) return '—';
+  if (target.contains(':')) {
+    return switch (target) {
+      'workbuddy:cn' => 'WorkBuddy 国内',
+      'workbuddy:global' => 'WorkBuddy 国际',
+      'traework:cn' => 'TraeWork 国内',
+      'traecode:cn' => 'Trae Code 国内',
+      'qoder:cn' => 'Qoder 国内',
+      'qoder:global' => 'Qoder 国际',
+      'raccoon:cn' => '商汤小浣熊 国内',
+      _ => target,
+    };
+  }
+  return switch (target) {
+    'cn' => '国内',
+    'global' => '国际',
+    _ => target,
+  };
+}
+
+/// 模型 id 前缀里的平台，如 `cn:xxx` → workbuddy:cn、`qoder:cn:xxx` → qoder:cn。
+String modelTargetOf(String id) {
+  for (final t in const [
+    'workbuddy:cn',
+    'workbuddy:global',
+    'traework:cn',
+    'traecode:cn',
+    'qoder:cn',
+    'qoder:global',
+    'raccoon:cn',
+  ]) {
+    if (id.startsWith('$t:')) return t;
+  }
+  if (id.startsWith('cn:')) return 'workbuddy:cn';
+  if (id.startsWith('global:')) return 'workbuddy:global';
+  return '';
+}
+
 class TokenUsage {
   final int requests;
   final int totalTokens;
@@ -49,6 +90,87 @@ class ModelCost {
       );
 }
 
+/// 模型级限额：该账号的某个模型暂时不可用（上游按模型限额 / 模型繁忙）。
+class RateLimitedModel {
+  final String model;
+  final String kind;
+  final String? until;
+  final String? reason;
+
+  const RateLimitedModel({
+    required this.model,
+    this.kind = '',
+    this.until,
+    this.reason,
+  });
+
+  factory RateLimitedModel.fromJson(Map<String, dynamic> j) => RateLimitedModel(
+        model: _s(j['model']) ?? '',
+        kind: _s(j['kind']) ?? '',
+        until: _s(j['until']),
+        reason: _s(j['reason']),
+      );
+
+  String get kindLabel => kind == 'model_unavailable' ? '模型不可用' : '模型限额';
+}
+
+/// 账号不接的模型（手动加的或上游拒绝后自动加的）。
+class BlockedModel {
+  final String model;
+  final bool auto;
+  final String? reason;
+  final String? at;
+
+  const BlockedModel({required this.model, this.auto = false, this.reason, this.at});
+
+  factory BlockedModel.fromJson(Map<String, dynamic> j) => BlockedModel(
+        model: _s(j['model']) ?? '',
+        auto: _b(j['auto']),
+        reason: _s(j['reason']),
+        at: _s(j['at']),
+      );
+}
+
+/// 测活结果（WorkBuddy 号与平台账号共用）。
+class LivenessInfo {
+  final String? at;
+  final bool ok;
+  final String model;
+  final int status;
+  final String? error;
+  final int ttfbMs;
+  final int durationMs;
+  final int? promptTokens;
+  final int? completionTokens;
+  final bool scheduled;
+
+  const LivenessInfo({
+    this.at,
+    this.ok = false,
+    this.model = '',
+    this.status = 0,
+    this.error,
+    this.ttfbMs = 0,
+    this.durationMs = 0,
+    this.promptTokens,
+    this.completionTokens,
+    this.scheduled = false,
+  });
+
+  factory LivenessInfo.fromJson(Map<String, dynamic> j) => LivenessInfo(
+        at: _s(j['at']),
+        ok: _b(j['ok']),
+        model: _s(j['model']) ?? '',
+        status: _i(j['status']) ?? 0,
+        error: _s(j['error']),
+        ttfbMs: _i(j['ttfb_ms']) ?? 0,
+        durationMs: _i(j['duration_ms']) ?? 0,
+        promptTokens: _i(j['prompt_tokens']),
+        completionTokens: _i(j['completion_tokens']),
+        scheduled: _b(j['scheduled']),
+      );
+}
+
 class Account {
   final String uid;
   final String? nickname;
@@ -56,9 +178,12 @@ class Account {
   final double? credits;
   final double? creditsTotal;
   final double? creditsExpiring;
+  final String? creditsEarliestExpiry;
+  final int? creditsEarliestRemaining;
   final bool cooling;
   final String? coolKind;
   final int? coolRemainingSec;
+  final String? coolReason;
   final bool disabled;
   final String? disabledReason;
   final bool paused;
@@ -76,6 +201,9 @@ class Account {
   final int priority;
   final List<String> groups;
   final String? realm;
+  final List<RateLimitedModel> rateLimitedModels;
+  final List<BlockedModel> blockedModels;
+  final LivenessInfo? lastLiveness;
 
   const Account({
     required this.uid,
@@ -84,9 +212,12 @@ class Account {
     this.credits,
     this.creditsTotal,
     this.creditsExpiring,
+    this.creditsEarliestExpiry,
+    this.creditsEarliestRemaining,
     this.cooling = false,
     this.coolKind,
     this.coolRemainingSec,
+    this.coolReason,
     this.disabled = false,
     this.disabledReason,
     this.paused = false,
@@ -104,6 +235,9 @@ class Account {
     this.priority = 0,
     this.groups = const [],
     this.realm,
+    this.rateLimitedModels = const [],
+    this.blockedModels = const [],
+    this.lastLiveness,
   });
 
   String get displayName {
@@ -140,9 +274,12 @@ class Account {
         credits: _d(j['credits']),
         creditsTotal: _d(j['credits_total']),
         creditsExpiring: _d(j['credits_expiring']),
+        creditsEarliestExpiry: _s(j['credits_earliest_expiry']),
+        creditsEarliestRemaining: _i(j['credits_earliest_remaining']),
         cooling: _b(j['cooling']),
         coolKind: _s(j['cool_kind']),
         coolRemainingSec: _i(j['cool_remaining_sec']),
+        coolReason: _s(j['reason']),
         disabled: _b(j['disabled']),
         disabledReason: _s(j['disabled_reason']),
         paused: _b(j['paused']),
@@ -165,6 +302,18 @@ class Account {
         priority: _i(j['priority']) ?? 0,
         groups: _l(j['groups']).whereType<String>().toList(),
         realm: _s(j['realm']),
+        rateLimitedModels: _l(j['rate_limited_models'])
+            .whereType<Map<String, dynamic>>()
+            .map(RateLimitedModel.fromJson)
+            .toList(),
+        blockedModels: _l(j['blocked_models'])
+            .map((e) => e is String ? BlockedModel(model: e) : e)
+            .whereType<Map<String, dynamic>>()
+            .map(BlockedModel.fromJson)
+            .toList(),
+        lastLiveness: j['last_liveness'] is Map<String, dynamic>
+            ? LivenessInfo.fromJson(j['last_liveness'] as Map<String, dynamic>)
+            : null,
       );
 }
 
@@ -242,7 +391,28 @@ class Overview {
 
   double get healthRate => total == 0 ? 0 : healthy * 100 / total;
 
-  double get totalCredits => accounts.fold(0, (s, a) => s + (a.credits ?? 0));
+  /// 总积分：与上游面板口径一致，排除已禁用账号。
+  double get totalCredits => accounts
+      .where((a) => !a.disabled)
+      .fold(0, (s, a) => s + (a.credits ?? 0));
+
+  /// 即将过期 / 已过期的积分合计（排除已禁用账号）。
+  double get expiringCredits => accounts
+      .where((a) => !a.disabled)
+      .fold(0, (s, a) => s + (a.creditsExpiring ?? 0));
+
+  /// 即将过期积分的账号，按最早到期时间升序。
+  List<Account> get expiringAccounts {
+    final list = accounts
+        .where((a) => !a.disabled && (a.creditsExpiring ?? 0) > 0)
+        .toList();
+    list.sort((a, b) {
+      final x = a.creditsEarliestExpiry ?? '9999';
+      final y = b.creditsEarliestExpiry ?? '9999';
+      return x.compareTo(y);
+    });
+    return list;
+  }
 
   factory Overview.fromJson(Map<String, dynamic> j) => Overview(
         version: _s(j['version']) ?? '',
@@ -591,6 +761,7 @@ class AiModel {
   final bool enterpriseOnly;
   final String? defaultEffort;
   final List<String> efforts;
+  final String? target;
 
   const AiModel({
     required this.id,
@@ -606,11 +777,17 @@ class AiModel {
     this.enterpriseOnly = false,
     this.defaultEffort,
     this.efforts = const [],
+    this.target,
   });
 
   String get displayName => name?.isNotEmpty == true ? name! : id;
 
   String get bareId => id.contains(':') ? id.split(':').last : id;
+
+  /// 所属平台（优先用接口的 target 字段，老版本按 id 前缀推断）。
+  String get targetId => (target != null && target!.isNotEmpty) ? target! : modelTargetOf(id);
+
+  String get platformLabel => platformName(targetId.isEmpty ? null : targetId);
 
   factory AiModel.fromJson(Map<String, dynamic> j) => AiModel(
         id: _s(j['id']) ?? '',
@@ -626,6 +803,7 @@ class AiModel {
         enterpriseOnly: _b(j['enterprise_only']),
         defaultEffort: _s(j['default_effort']),
         efforts: _l(j['supported_efforts']).whereType<String>().toList(),
+        target: _s(j['target']),
       );
 }
 
@@ -670,9 +848,610 @@ enum HomeSection {
   models('模型消耗', '按模型排行'),
   accounts('账号健康', '余额与成功率 TOP'),
   requests('最近请求', '实时请求流'),
-  locks('模型限流', '当前被限流的模型');
+  locks('模型限流', '当前被限流的模型'),
+  expiry('积分到期', '即将过期积分与最早到期时间');
 
   const HomeSection(this.title, this.subtitle);
   final String title;
   final String subtitle;
+}
+
+// ---------------------------------------------------------------------------
+// 平台账号（Trae / Qoder / 商汤小浣熊）：GET /panel/api/providers
+// ---------------------------------------------------------------------------
+
+class ProviderModel {
+  final String id;
+  final String name;
+  final bool tools;
+  final int? contextWindow;
+
+  const ProviderModel({required this.id, this.name = '', this.tools = false, this.contextWindow});
+
+  factory ProviderModel.fromJson(Map<String, dynamic> j) => ProviderModel(
+        id: _s(j['id']) ?? '',
+        name: _s(j['name']) ?? '',
+        tools: _b(j['tools']),
+        contextWindow: _i(j['context_window']),
+      );
+}
+
+class ProviderQuotaPackage {
+  final String name;
+  final String unit;
+  final double? total;
+  final double? used;
+  final bool unlimited;
+  final String? startsAt;
+  final String? endsAt;
+  final String? expiresAt;
+
+  const ProviderQuotaPackage({
+    required this.name,
+    this.unit = '',
+    this.total,
+    this.used,
+    this.unlimited = false,
+    this.startsAt,
+    this.endsAt,
+    this.expiresAt,
+  });
+
+  factory ProviderQuotaPackage.fromJson(Map<String, dynamic> j) => ProviderQuotaPackage(
+        name: _s(j['name']) ?? '额度包',
+        unit: _s(j['unit']) ?? '',
+        total: _d(j['total']),
+        used: _d(j['used']),
+        unlimited: _b(j['unlimited']),
+        startsAt: _s(j['starts_at']),
+        endsAt: _s(j['ends_at']),
+        expiresAt: _s(j['expires_at']),
+      );
+}
+
+class ProviderQuotaSnapshot {
+  final String? fetchedAt;
+  final String unit;
+  final double? balance;
+  final double? used;
+  final double? total;
+  final bool exceeded;
+  final String? expiresAt;
+  final String? refreshAt;
+  final List<ProviderQuotaPackage> packages;
+
+  const ProviderQuotaSnapshot({
+    this.fetchedAt,
+    this.unit = '',
+    this.balance,
+    this.used,
+    this.total,
+    this.exceeded = false,
+    this.expiresAt,
+    this.refreshAt,
+    this.packages = const [],
+  });
+
+  factory ProviderQuotaSnapshot.fromJson(Map<String, dynamic> j) => ProviderQuotaSnapshot(
+        fetchedAt: _s(j['fetched_at']),
+        unit: _s(j['unit']) ?? '',
+        balance: _d(j['balance']),
+        used: _d(j['used']),
+        total: _d(j['total']),
+        exceeded: _b(j['exceeded']),
+        expiresAt: _s(j['expires_at']),
+        refreshAt: _s(j['refresh_at']),
+        packages: _l(j['packages'])
+            .whereType<Map<String, dynamic>>()
+            .map(ProviderQuotaPackage.fromJson)
+            .toList(),
+      );
+}
+
+class ProviderQuota {
+  final ProviderQuotaSnapshot? snapshot;
+  final String? checkedAt;
+  final String? error;
+
+  const ProviderQuota({this.snapshot, this.checkedAt, this.error});
+
+  factory ProviderQuota.fromJson(Map<String, dynamic> j) => ProviderQuota(
+        snapshot: j['snapshot'] is Map<String, dynamic>
+            ? ProviderQuotaSnapshot.fromJson(j['snapshot'] as Map<String, dynamic>)
+            : null,
+        checkedAt: _s(j['checked_at']),
+        error: _s(j['error']),
+      );
+}
+
+class ProviderCheckin {
+  final String? checkedAt;
+  final String? day;
+  final String status;
+  final double? credits;
+  final double? extraCredits;
+  final String? unit;
+  final String? message;
+
+  const ProviderCheckin({
+    this.checkedAt,
+    this.day,
+    this.status = '',
+    this.credits,
+    this.extraCredits,
+    this.unit,
+    this.message,
+  });
+
+  factory ProviderCheckin.fromJson(Map<String, dynamic> j) => ProviderCheckin(
+        checkedAt: _s(j['checked_at']),
+        day: _s(j['day']),
+        status: _s(j['status']) ?? '',
+        credits: _d(j['credits']),
+        extraCredits: _d(j['extra_credits']),
+        unit: _s(j['unit']),
+        message: _s(j['message']),
+      );
+
+  String get statusLabel => switch (status) {
+        'claimed' => '已签到',
+        'already' => '今日已签',
+        'unavailable' => '暂不可签',
+        'failed' => '签到失败',
+        _ => status.isEmpty ? '未签到' : status,
+      };
+}
+
+class ProviderReward {
+  final String status;
+  final int? points;
+  final String? source;
+  final String? expireAt;
+  final String? checkedAt;
+  final String? message;
+
+  const ProviderReward({
+    this.status = '',
+    this.points,
+    this.source,
+    this.expireAt,
+    this.checkedAt,
+    this.message,
+  });
+
+  factory ProviderReward.fromJson(Map<String, dynamic> j) => ProviderReward(
+        status: _s(j['status']) ?? '',
+        points: _i(j['points']),
+        source: _s(j['source']),
+        expireAt: _s(j['expire_at']),
+        checkedAt: _s(j['checked_at']),
+        message: _s(j['message']),
+      );
+
+  String get statusLabel => switch (status) {
+        'granted' => '已领取${points != null ? ' +$points' : ''}',
+        'already_granted' => '已领过',
+        'failed' => '领取失败',
+        _ => status,
+      };
+}
+
+class ProviderAutoBlocked {
+  final String model;
+  final String? reason;
+  final String? at;
+
+  const ProviderAutoBlocked({required this.model, this.reason, this.at});
+
+  factory ProviderAutoBlocked.fromJson(Map<String, dynamic> j) => ProviderAutoBlocked(
+        model: _s(j['model']) ?? '',
+        reason: _s(j['reason']),
+        at: _s(j['at']),
+      );
+}
+
+class ProviderAccount {
+  final String id;
+  final String name;
+  final List<String> targets;
+  final List<String> groups;
+  final int priority;
+  final bool disabled;
+  final bool manualDisabled;
+  final bool paused;
+  final int inFlight;
+  final String? coolUntil;
+  final String? error;
+  final List<ProviderModel> models;
+  final bool validated;
+  final LivenessInfo? lastLiveness;
+  final ProviderCheckin? lastCheckin;
+  final ProviderQuota? quota;
+  final ProviderReward? mobileReward;
+  final List<String> blockedModels;
+  final List<ProviderAutoBlocked> autoBlockedModels;
+  final String? livenessModel;
+
+  const ProviderAccount({
+    required this.id,
+    this.name = '',
+    this.targets = const [],
+    this.groups = const [],
+    this.priority = 0,
+    this.disabled = false,
+    this.manualDisabled = false,
+    this.paused = false,
+    this.inFlight = 0,
+    this.coolUntil,
+    this.error,
+    this.models = const [],
+    this.validated = false,
+    this.lastLiveness,
+    this.lastCheckin,
+    this.quota,
+    this.mobileReward,
+    this.blockedModels = const [],
+    this.autoBlockedModels = const [],
+    this.livenessModel,
+  });
+
+  String get displayName => name.isNotEmpty ? name : (id.length > 12 ? id.substring(0, 12) : id);
+
+  bool get cooling {
+    final t = DateTime.tryParse(coolUntil ?? '');
+    return t != null && t.year > 1 && t.isAfter(DateTime.now());
+  }
+
+  bool get isRaccoon => targets.any((t) => t.startsWith('raccoon:'));
+
+  bool get supportsCheckin => targets.any((t) => t == 'traework:cn');
+
+  String get statusLabel {
+    if (disabled) return '已禁用';
+    if (paused) return '已暂停';
+    if (cooling) return '冷却中';
+    if (error != null && error!.isNotEmpty) return '异常';
+    return '正常';
+  }
+
+  String get statusKey {
+    if (disabled) return 'disabled';
+    if (paused) return 'paused';
+    if (cooling) return 'cooling';
+    if (error != null && error!.isNotEmpty) return 'error';
+    return 'healthy';
+  }
+
+  String get platformLabel => targets.isEmpty
+      ? '—'
+      : targets.map(platformName).toSet().join(' / ');
+
+  /// 额度摘要文字（余额 / 总额，或「未查询」）。
+  String get quotaText {
+    final q = quota?.snapshot;
+    if (q == null) return '—';
+    final unit = q.unit.isNotEmpty ? ' ${q.unit}' : '';
+    if (q.balance != null && q.total != null) {
+      return '${FmtLite.credit(q.balance)} / ${FmtLite.credit(q.total)}$unit';
+    }
+    if (q.balance != null) return '${FmtLite.credit(q.balance)}$unit';
+    return '—';
+  }
+
+  factory ProviderAccount.fromJson(Map<String, dynamic> j) => ProviderAccount(
+        id: _s(j['account_id']) ?? '',
+        name: _s(j['name']) ?? '',
+        targets: _l(j['targets']).whereType<String>().toList(),
+        groups: _l(j['groups']).whereType<String>().toList(),
+        priority: _i(j['priority']) ?? 0,
+        disabled: _b(j['disabled']),
+        manualDisabled: _b(j['manual_disabled']),
+        paused: _b(j['paused']),
+        inFlight: _i(j['in_flight']) ?? 0,
+        coolUntil: _s(j['cool_until']),
+        error: _s(j['error']),
+        models: _l(j['models'])
+            .whereType<Map<String, dynamic>>()
+            .map(ProviderModel.fromJson)
+            .toList(),
+        validated: _b(j['validated']),
+        lastLiveness: j['last_liveness'] is Map<String, dynamic>
+            ? LivenessInfo.fromJson(j['last_liveness'] as Map<String, dynamic>)
+            : null,
+        lastCheckin: j['last_checkin'] is Map<String, dynamic>
+            ? ProviderCheckin.fromJson(j['last_checkin'] as Map<String, dynamic>)
+            : null,
+        quota: j['quota'] is Map<String, dynamic>
+            ? ProviderQuota.fromJson(j['quota'] as Map<String, dynamic>)
+            : null,
+        mobileReward: j['mobile_reward'] is Map<String, dynamic>
+            ? ProviderReward.fromJson(j['mobile_reward'] as Map<String, dynamic>)
+            : null,
+        blockedModels: _l(j['blocked_models']).whereType<String>().toList(),
+        autoBlockedModels: _l(j['auto_blocked_models'])
+            .whereType<Map<String, dynamic>>()
+            .map(ProviderAutoBlocked.fromJson)
+            .toList(),
+        livenessModel: _s(j['liveness_model']),
+      );
+}
+
+class ProviderUsage {
+  final String target;
+  final String accountId;
+  final String model;
+  final int requests;
+  final int failed;
+  final int promptTokens;
+  final int completionTokens;
+  final double charge;
+  final String unit;
+
+  const ProviderUsage({
+    required this.target,
+    required this.accountId,
+    required this.model,
+    this.requests = 0,
+    this.failed = 0,
+    this.promptTokens = 0,
+    this.completionTokens = 0,
+    this.charge = 0,
+    this.unit = '',
+  });
+
+  int get totalTokens => promptTokens + completionTokens;
+
+  factory ProviderUsage.fromJson(Map<String, dynamic> j) => ProviderUsage(
+        target: _s(j['target']) ?? '',
+        accountId: _s(j['account_id']) ?? '',
+        model: _s(j['model']) ?? '',
+        requests: _i(j['requests']) ?? 0,
+        failed: _i(j['failed']) ?? 0,
+        promptTokens: _i(j['prompt_tokens']) ?? 0,
+        completionTokens: _i(j['completion_tokens']) ?? 0,
+        charge: _d(j['charge']) ?? 0,
+        unit: _s(j['unit']) ?? '',
+      );
+}
+
+class ProvidersData {
+  final List<String> targets;
+  final List<ProviderAccount> accounts;
+  final List<ProviderUsage> usage;
+
+  const ProvidersData({this.targets = const [], this.accounts = const [], this.usage = const []});
+
+  static const empty = ProvidersData();
+
+  factory ProvidersData.fromJson(Map<String, dynamic> j) => ProvidersData(
+        targets: _l(j['targets']).whereType<String>().toList(),
+        accounts: _l(j['accounts'])
+            .whereType<Map<String, dynamic>>()
+            .map(ProviderAccount.fromJson)
+            .toList(),
+        usage: _l(j['usage']).whereType<Map<String, dynamic>>().map(ProviderUsage.fromJson).toList(),
+      );
+}
+
+/// 轻量数字格式化，避免 models.dart 依赖 UI 层。
+class FmtLite {
+  static String credit(num? v) {
+    if (v == null) return '—';
+    final d = v.toDouble();
+    if (d == d.roundToDouble()) return d.round().toString();
+    var s = d.toStringAsFixed(2);
+    s = s.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+    return s;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 积分构成：GET /panel/api/packages
+// ---------------------------------------------------------------------------
+
+class CreditPackage {
+  final String name;
+  final int remain;
+  final int used;
+  final int size;
+  final String? endTime;
+  final int? expiresAtMs;
+  final bool refresh;
+
+  const CreditPackage({
+    this.name = '',
+    this.remain = 0,
+    this.used = 0,
+    this.size = 0,
+    this.endTime,
+    this.expiresAtMs,
+    this.refresh = false,
+  });
+
+  DateTime? get expiresAt {
+    if (expiresAtMs != null && expiresAtMs! > 0) {
+      return DateTime.fromMillisecondsSinceEpoch(expiresAtMs!);
+    }
+    final raw = endTime;
+    if (raw == null || raw.isEmpty) return null;
+    final t = DateTime.tryParse(raw);
+    if (t != null) return t;
+    // 上游墙钟字符串形如 "2026-12-31 23:59:59"
+    return DateTime.tryParse(raw.replaceFirst(' ', 'T'));
+  }
+
+  int? get daysLeft {
+    final t = expiresAt;
+    if (t == null) return null;
+    return t.difference(DateTime.now()).inDays;
+  }
+
+  factory CreditPackage.fromJson(Map<String, dynamic> j) => CreditPackage(
+        name: _s(j['name']) ?? '积分包',
+        remain: _i(j['remain']) ?? 0,
+        used: _i(j['used']) ?? 0,
+        size: _i(j['size']) ?? 0,
+        endTime: _s(j['end_time']),
+        expiresAtMs: _i(j['expires_at']),
+        refresh: _b(j['refresh']),
+      );
+}
+
+class PackageAccount {
+  final String uid;
+  final String? nickname;
+  final String? realm;
+  final int remain;
+  final int size;
+  final List<CreditPackage> packages;
+  final String? error;
+
+  const PackageAccount({
+    required this.uid,
+    this.nickname,
+    this.realm,
+    this.remain = 0,
+    this.size = 0,
+    this.packages = const [],
+    this.error,
+  });
+
+  String get displayName {
+    if (nickname != null && nickname!.isNotEmpty) return nickname!;
+    return uid.length > 10 ? uid.substring(0, 10) : uid;
+  }
+
+  factory PackageAccount.fromJson(Map<String, dynamic> j) => PackageAccount(
+        uid: _s(j['uid']) ?? '',
+        nickname: _s(j['nickname']),
+        realm: _s(j['realm']),
+        remain: _i(j['remain']) ?? 0,
+        size: _i(j['size']) ?? 0,
+        packages: _l(j['packages'])
+            .whereType<Map<String, dynamic>>()
+            .map(CreditPackage.fromJson)
+            .toList(),
+        error: _s(j['error']),
+      );
+}
+
+class PackagesData {
+  final List<PackageAccount> accounts;
+  const PackagesData({this.accounts = const []});
+  static const empty = PackagesData();
+  factory PackagesData.fromJson(Map<String, dynamic> j) => PackagesData(
+        accounts: _l(j['accounts'])
+            .whereType<Map<String, dynamic>>()
+            .map(PackageAccount.fromJson)
+            .toList(),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// 积分流水：GET /panel/api/credit_log
+// ---------------------------------------------------------------------------
+
+class CreditEntry {
+  final String time;
+  final String uid;
+  final String? nickname;
+  final String? realm;
+  final String source;
+  final String? detail;
+  final int credit;
+
+  const CreditEntry({
+    required this.time,
+    required this.uid,
+    this.nickname,
+    this.realm,
+    this.source = '',
+    this.detail,
+    this.credit = 0,
+  });
+
+  factory CreditEntry.fromJson(Map<String, dynamic> j) => CreditEntry(
+        time: _s(j['t']) ?? '',
+        uid: _s(j['uid']) ?? '',
+        nickname: _s(j['nickname']),
+        realm: _s(j['realm']),
+        source: _s(j['source']) ?? '',
+        detail: _s(j['detail']),
+        credit: _i(j['credit']) ?? 0,
+      );
+}
+
+class CreditSum {
+  final String key;
+  final int credit;
+  final int count;
+
+  const CreditSum({required this.key, this.credit = 0, this.count = 0});
+
+  factory CreditSum.fromJson(Map<String, dynamic> j) => CreditSum(
+        key: _s(j['key']) ?? '',
+        credit: _i(j['credit']) ?? 0,
+        count: _i(j['count']) ?? 0,
+      );
+}
+
+class CreditLogData {
+  final List<CreditEntry> entries;
+  final int limit;
+  final bool more;
+  final int total;
+  final int count;
+  final List<CreditSum> bySource;
+  final List<CreditSum> byAccount;
+
+  const CreditLogData({
+    this.entries = const [],
+    this.limit = 200,
+    this.more = false,
+    this.total = 0,
+    this.count = 0,
+    this.bySource = const [],
+    this.byAccount = const [],
+  });
+
+  static const empty = CreditLogData();
+
+  factory CreditLogData.fromJson(Map<String, dynamic> j) => CreditLogData(
+        entries: _l(j['entries'])
+            .whereType<Map<String, dynamic>>()
+            .map(CreditEntry.fromJson)
+            .toList(),
+        limit: _i(j['limit']) ?? 200,
+        more: _b(j['more']),
+        total: _i(j['total']) ?? 0,
+        count: _i(j['count']) ?? 0,
+        bySource: _l(j['by_source'])
+            .whereType<Map<String, dynamic>>()
+            .map(CreditSum.fromJson)
+            .toList(),
+        byAccount: _l(j['by_account'])
+            .whereType<Map<String, dynamic>>()
+            .map(CreditSum.fromJson)
+            .toList(),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// 运行日志：GET /panel/api/logs
+// ---------------------------------------------------------------------------
+
+class LogEntry {
+  final String ts;
+  final String ch;
+  final String text;
+
+  const LogEntry({this.ts = '', this.ch = '', this.text = ''});
+
+  bool get isTask => ch == 'task';
+
+  factory LogEntry.fromJson(Map<String, dynamic> j) => LogEntry(
+        ts: _s(j['ts']) ?? '',
+        ch: _s(j['ch']) ?? '',
+        text: _s(j['text']) ?? '',
+      );
 }

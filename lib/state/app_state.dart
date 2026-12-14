@@ -20,6 +20,8 @@ class AppState extends ChangeNotifier {
   RequestMetrics metrics = RequestMetrics.empty;
   List<AiModel> models = [];
   List<RequestEvent> requestLogs = [];
+  ProvidersData providersData = ProvidersData.empty;
+  bool providersLoaded = false;
 
   bool booted = false;
   bool refreshing = false;
@@ -31,6 +33,10 @@ class AppState extends ChangeNotifier {
 
   /// 仅测试 / 截图使用：按区间直接注入数据，避免真实网络请求。
   final Map<String, UsageData> debugUsageCache = {};
+  bool debugInjected = false;
+  PackagesData? debugPackages;
+  CreditLogData? debugCreditLog;
+  List<LogEntry>? debugLogs;
 
   // ---- 偏好 ----
   List<HomeSection> homeOrder = HomeSection.values;
@@ -171,6 +177,8 @@ class AppState extends ChangeNotifier {
     metrics = RequestMetrics.empty;
     requestLogs = [];
     models = [];
+    providersData = ProvidersData.empty;
+    providersLoaded = false;
     updatedAt = null;
     authFailed = false;
     error = null;
@@ -280,6 +288,141 @@ class AppState extends ChangeNotifier {
     if (client == null) return '未配置站点';
     try {
       await client.checkinAll();
+      await refresh(silent: true);
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  // ---------- 平台账号（Trae / Qoder / 商汤小浣熊） ----------
+
+  Future<String?> refreshProviders() async {
+    if (debugInjected) return null;
+    final client = api;
+    if (client == null) return '未配置站点';
+    try {
+      providersData = await client.providers();
+      providersLoaded = true;
+      notifyListeners();
+      return null;
+    } on AuthException catch (e) {
+      return e.message;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  Future<String?> providerAction(String id, String action, {Map<String, dynamic>? body}) async {
+    final client = api;
+    if (client == null) return '未配置站点';
+    try {
+      final res = await client.providerAction(id, action, body: body);
+      await refreshProviders();
+      return _providerResultMessage(res);
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  Future<String?> providerBatch(List<String> ids, String action) async {
+    final client = api;
+    if (client == null) return '未配置站点';
+    if (ids.isEmpty) return '没有可操作的账号';
+    try {
+      final res = await client.providerBatch(ids, action);
+      await refreshProviders();
+      if (res is Map) {
+        final ok = res['ok'];
+        final failed = res['failed'];
+        if (failed is List && failed.isNotEmpty) {
+          return '成功 ${ok ?? 0} 个，失败 ${failed.length} 个';
+        }
+        return '已处理 ${ok ?? ids.length} 个账号';
+      }
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  String? _providerResultMessage(dynamic res) {
+    if (res is! Map) return null;
+    final result = res['result'];
+    if (result is Map) {
+      final ok = result['ok'] == true;
+      if (ok) return '测活成功 · ${result['duration_ms'] ?? 0}ms';
+      return '测活失败：${result['error'] ?? result['status'] ?? '未知错误'}';
+    }
+    final status = res['status'];
+    if (status is String) {
+      if (status == 'claimed') return '签到成功';
+      if (status == 'already') return '今日已签到';
+      if (status == 'granted') return '领取成功';
+      if (status == 'already_granted') return '已经领过了';
+      if (status == 'failed') return res['message'] ?? '操作失败';
+    }
+    return null;
+  }
+
+  // ---------- 积分与日志 ----------
+
+  Future<PackagesData> fetchPackages() async {
+    if (debugPackages != null) return debugPackages!;
+    final client = api;
+    if (client == null) throw ApiException('未配置站点');
+    return client.packages();
+  }
+
+  Future<CreditLogData> fetchCreditLog({int limit = 200, String? uid, String? source}) async {
+    if (debugCreditLog != null) return debugCreditLog!;
+    final client = api;
+    if (client == null) throw ApiException('未配置站点');
+    return client.creditLog(limit: limit, uid: uid, source: source);
+  }
+
+  Future<List<LogEntry>> fetchLogs() async {
+    if (debugLogs != null) return debugLogs!;
+    final client = api;
+    if (client == null) return const [];
+    return client.logs();
+  }
+
+  Future<String?> updateAccountNote(String uid, String note) async {
+    final client = api;
+    if (client == null) return '未配置站点';
+    try {
+      await client.accountNote(uid, note);
+      await refresh(silent: true);
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  Future<String?> accountLiveness(String uid) async {
+    final client = api;
+    if (client == null) return '未配置站点';
+    try {
+      final res = await client.accountLiveness(uid);
+      await refresh(silent: true);
+      if (res is Map && res['result'] is Map) {
+        final r = res['result'] as Map;
+        final ok = r['ok'] == true;
+        if (ok) return '测活成功 · ${r['duration_ms'] ?? 0}ms';
+        return '测活失败：${r['error'] ?? r['status'] ?? '未知错误'}';
+      }
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  Future<String?> updateAccountPriority(String uid, int priority) async {
+    final client = api;
+    if (client == null) return '未配置站点';
+    try {
+      await client.accountPriority(uid, priority);
       await refresh(silent: true);
       return null;
     } on ApiException catch (e) {

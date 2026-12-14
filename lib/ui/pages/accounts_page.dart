@@ -243,6 +243,32 @@ class _AccountCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
+                if (account.rateLimitedModels.isNotEmpty ||
+                    account.proxyBlocked != null ||
+                    (account.creditsExpiring ?? 0) > 0 ||
+                    account.groups.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [
+                      if ((account.creditsExpiring ?? 0) > 0)
+                        Pill(
+                          label: '将过期 ${Fmt.credit(account.creditsExpiring)}',
+                          color: colors.warning,
+                          dense: true,
+                        ),
+                      if (account.rateLimitedModels.isNotEmpty)
+                        Pill(
+                          label: '模型限额 ${account.rateLimitedModels.length}',
+                          color: colors.warning,
+                          dense: true,
+                        ),
+                      if (account.proxyBlocked != null) const Pill(label: '代理受限', dense: true),
+                      for (final g in account.groups.take(2)) Pill(label: g, dense: true),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -293,6 +319,68 @@ class _AccountSheetState extends State<_AccountSheet> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(err ?? '$label成功')),
     );
+    if (err == null) Navigator.of(context).maybePop();
+  }
+
+  Future<void> _liveness() async {
+    setState(() => _busy = true);
+    final msg = await context.read<AppState>().accountLiveness(widget.account.uid);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg ?? '测活完成')));
+  }
+
+  Future<void> _editNote() async {
+    final controller = TextEditingController(text: widget.account.note ?? '');
+    final value = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('编辑备注', style: TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 32,
+          decoration: const InputDecoration(hintText: '例如：主力号 / 备用 / 公司账号'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(controller.text), child: const Text('保存')),
+        ],
+      ),
+    );
+    if (value == null || !mounted) return;
+    final err = await context.read<AppState>().updateAccountNote(widget.account.uid, value.trim());
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? '备注已保存')));
+    if (err == null) Navigator.of(context).maybePop();
+  }
+
+  Future<void> _editPriority() async {
+    final options = [0, 10, 20, 30, 50, 80];
+    final value = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('优先级（越小越先用）', style: TextStyle(fontSize: 15)),
+        children: [
+          for (final p in options)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(p),
+              child: Row(
+                children: [
+                  Text(p == 0 ? '默认（0）' : '$p'),
+                  const Spacer(),
+                  if (widget.account.priority == p)
+                    Icon(Icons.check_rounded, size: 17, color: Theme.of(ctx).colorScheme.primary),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (value == null || !mounted) return;
+    final err = await context.read<AppState>().updateAccountPriority(widget.account.uid, value);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? '优先级已更新')));
     if (err == null) Navigator.of(context).maybePop();
   }
 
@@ -370,12 +458,15 @@ class _AccountSheetState extends State<_AccountSheet> {
                 children: [
                   MetricRow(label: '剩余积分', value: Fmt.credit(a.credits)),
                   MetricRow(label: '累计获得', value: Fmt.credit(a.creditsTotal)),
-                  if (a.creditsExpiring != null)
+                  if (a.creditsExpiring != null && a.creditsExpiring! > 0)
                     MetricRow(
                       label: '即将过期',
-                      value: Fmt.credit(a.creditsExpiring),
+                      value: a.creditsEarliestExpiry == null
+                          ? Fmt.credit(a.creditsExpiring)
+                          : '${Fmt.credit(a.creditsExpiring)} · 最早 ${Fmt.dateTime(a.creditsEarliestExpiry)}',
                       valueColor: colors.warning,
                     ),
+                  if (a.note != null) MetricRow(label: '备注', value: a.note!),
                   MetricRow(
                     label: '成功率',
                     value: a.successRate == null ? '—' : Fmt.pct(a.successRate),
@@ -386,8 +477,18 @@ class _AccountSheetState extends State<_AccountSheet> {
                   if (a.coolRemainingSec != null)
                     MetricRow(
                       label: '冷却剩余',
-                      value: '${(a.coolRemainingSec! / 60).ceil()} 分钟',
+                      value: '${(a.coolRemainingSec! / 60).ceil()} 分钟'
+                          '${a.coolKind != null ? ' · ${a.coolKind}' : ''}',
                       valueColor: colors.warning,
+                    ),
+                  if (a.coolReason != null) MetricRow(label: '冷却原因', value: a.coolReason!),
+                  if (a.lastLiveness != null)
+                    MetricRow(
+                      label: '最近测活',
+                      value: a.lastLiveness!.ok
+                          ? '成功 · ${Fmt.ms(a.lastLiveness!.durationMs)} · ${Fmt.ago(a.lastLiveness!.at)}'
+                          : '失败 · ${a.lastLiveness!.error ?? a.lastLiveness!.status}',
+                      valueColor: a.lastLiveness!.ok ? colors.success : colors.danger,
                     ),
                   if (a.priority > 0) MetricRow(label: '优先级', value: '${a.priority}'),
                   if (a.groups.isNotEmpty) MetricRow(label: '分组', value: a.groups.join('、')),
@@ -396,6 +497,37 @@ class _AccountSheetState extends State<_AccountSheet> {
                 ],
               ),
             ),
+            if (a.rateLimitedModels.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text('模型级限额', style: theme.textTheme.titleSmall?.copyWith(fontSize: 13)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final m in a.rateLimitedModels)
+                    Pill(
+                      label: '${m.model} · ${m.kindLabel}'
+                          '${m.until != null ? ' · ${Fmt.time(m.until)} 恢复' : ''}',
+                      color: colors.warning,
+                      dense: true,
+                    ),
+                ],
+              ),
+            ],
+            if (a.blockedModels.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text('屏蔽模型', style: theme.textTheme.titleSmall?.copyWith(fontSize: 13)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final m in a.blockedModels)
+                    Pill(label: '${m.auto ? '自动 · ' : ''}${m.model}', dense: true),
+                ],
+              ),
+            ],
             const SizedBox(height: 14),
             Text('运维操作', style: theme.textTheme.titleSmall?.copyWith(fontSize: 13)),
             const SizedBox(height: 10),
@@ -434,6 +566,24 @@ class _AccountSheetState extends State<_AccountSheet> {
                   label: '解冻',
                   busy: _busy,
                   onTap: () => _run('revive', '解冻'),
+                ),
+                _ActionChip(
+                  icon: Icons.monitor_heart_outlined,
+                  label: '测活',
+                  busy: _busy,
+                  onTap: _liveness,
+                ),
+                _ActionChip(
+                  icon: Icons.edit_note_rounded,
+                  label: '编辑备注',
+                  busy: _busy,
+                  onTap: _editNote,
+                ),
+                _ActionChip(
+                  icon: Icons.low_priority_rounded,
+                  label: '优先级',
+                  busy: _busy,
+                  onTap: _editPriority,
                 ),
                 _ActionChip(
                   icon: Icons.block_rounded,

@@ -12,6 +12,7 @@ import '../shell_scope.dart';
 import '../theme/app_theme.dart';
 import '../widgets/charts.dart';
 import '../widgets/common.dart';
+import 'credits_page.dart';
 import 'models_page.dart';
 import 'requests_page.dart';
 
@@ -99,6 +100,7 @@ class _SectionView extends StatelessWidget {
       HomeSection.accounts => _AccountsCard(state: state),
       HomeSection.requests => _RequestsCard(state: state),
       HomeSection.locks => _LocksCard(state: state),
+      HomeSection.expiry => _ExpiryCard(state: state),
     };
   }
 }
@@ -902,6 +904,108 @@ class _LocksCard extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _ExpiryCard extends StatelessWidget {
+  const _ExpiryCard({required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.colors;
+    final list = state.overview.expiringAccounts;
+    final total = state.overview.expiringCredits;
+    final now = DateTime.now();
+
+    return AppCard(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const CreditsPage()),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: colors.warning.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(Icons.hourglass_bottom_rounded, size: 15, color: colors.warning),
+              ),
+              const SizedBox(width: 8),
+              Text('积分到期',
+                  style: theme.textTheme.titleSmall?.copyWith(fontSize: 13.5, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              if (total > 0)
+                Text('${Fmt.credit(total)} 积分临期',
+                    style: theme.textTheme.labelSmall?.copyWith(color: colors.warning, fontSize: 11)),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, size: 17, color: theme.textTheme.labelSmall?.color),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (list.isEmpty)
+            Text('没有即将到期的积分，可以放心用', style: theme.textTheme.bodySmall?.copyWith(fontSize: 12))
+          else
+            for (final a in list.take(4)) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        a.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 12.5),
+                      ),
+                    ),
+                    Text(
+                      '${Fmt.credit(a.creditsExpiring)} 积分',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _ExpiryPill(expiry: a.creditsEarliestExpiry, now: now),
+                  ],
+                ),
+              ),
+            ],
+          if (list.length > 4)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('还有 ${list.length - 4} 个账号有临期积分 · 点击查看明细',
+                  style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExpiryPill extends StatelessWidget {
+  const _ExpiryPill({required this.expiry, required this.now});
+  final String? expiry;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final t = Fmt.parseTime(expiry);
+    if (t == null) return const Pill(label: '未注明', dense: true);
+    final days = t.difference(now).inHours / 24;
+    final color = days <= 3 ? colors.danger : (days <= 7 ? colors.warning : colors.info);
+    final label = days < 0 ? '已过期' : (days < 1 ? '今天到期' : '剩 ${days.ceil()} 天');
+    return Pill(label: label, color: color, dense: true);
   }
 }
 

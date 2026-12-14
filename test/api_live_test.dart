@@ -69,5 +69,27 @@ void main() {
       expect(v['version'], isNotNull);
       print('panel version: ${v['version']}');
     }, skip: skip);
+
+    test('providers 可解析且包含新平台 raccoon:cn', () async {
+      final p = await api.providers();
+      expect(p.targets, contains('raccoon:cn'));
+      expect(p.targets, contains('qoder:cn'));
+      print('providers: ${p.accounts.length} 个账号，平台 ${p.targets.length} 个');
+    }, skip: skip);
+
+    test('logs 可解析（至少有一条启动日志）', () async {
+      final list = await api.logs();
+      expect(list, isNotEmpty);
+      expect(list.first.text, isNotEmpty);
+      print('logs=${list.length} first=${list.first.ch}/${list.first.text}');
+    }, skip: skip);
+
+    test('credit_log 与 packages 可解析', () async {
+      final log = await api.creditLog(limit: 5);
+      expect(log.limit, 5);
+      final packs = await api.packages();
+      expect(packs.accounts.length, greaterThanOrEqualTo(0));
+      print('credit_log=${log.entries.length} packages=${packs.accounts.length}');
+    }, skip: skip);
   });
 }

@@ -3,11 +3,15 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/format.dart';
 import '../../services/widget_bridge.dart';
 import '../../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import 'credits_page.dart';
 import 'layout_editor_page.dart';
+import 'logs_page.dart';
+import 'providers_page.dart';
 import 'sites_page.dart';
 import 'update_sheet.dart';
 import 'web_page.dart';
@@ -58,6 +62,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       builder: (_) => WebPage(url: '${site.baseUrl}/panel', title: site.name),
                     )),
           ),
+          _SettingRow(
+            icon: Icons.info_outline_rounded,
+            title: '服务端版本',
+            subtitle: state.overview.version.isEmpty
+                ? '连接后显示面板版本'
+                : 'workbuddy2api-panel v${state.overview.version} · 已运行 ${Fmt.uptime(state.overview.uptimeSec)}',
+          ),
         ]),
         const SizedBox(height: 18),
         SectionHeader(title: '首页'),
@@ -68,6 +79,31 @@ class _SettingsPageState extends State<SettingsPage> {
             subtitle: '${state.visibleSections.length} 个模块 · 排序与显隐',
             onTap: () => Navigator.of(context)
                 .push(MaterialPageRoute(builder: (_) => const LayoutEditorPage())),
+          ),
+        ]),
+        const SizedBox(height: 18),
+        SectionHeader(title: '数据与工具'),
+        _Group(children: [
+          _SettingRow(
+            icon: Icons.hub_outlined,
+            title: '平台账号',
+            subtitle: 'Trae / Qoder / 商汤小浣熊：额度、测活、签到',
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const ProvidersPage())),
+          ),
+          _SettingRow(
+            icon: Icons.savings_outlined,
+            title: '积分与到期',
+            subtitle: '积分包到期构成与积分获取流水',
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const CreditsPage())),
+          ),
+          _SettingRow(
+            icon: Icons.article_outlined,
+            title: '运行日志',
+            subtitle: '任务与系统日志，按频道、级别筛选',
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const LogsPage())),
           ),
         ]),
         const SizedBox(height: 18),

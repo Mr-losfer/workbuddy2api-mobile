@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../state/app_state.dart';
@@ -21,6 +22,15 @@ enum _AccountFilter {
   final String label;
 }
 
+/// 消耗统计区间用词：今日 / 近 7 天 / 近 30 天 / 全部。
+String _rangeWord(RangePreset r) => switch (r) {
+      RangePreset.today => '今日',
+      RangePreset.d7 => '近 7 天',
+      RangePreset.d30 => '近 30 天',
+      RangePreset.all => '全部',
+      _ => r.label,
+    };
+
 class AccountsPage extends StatefulWidget {
   const AccountsPage({super.key});
 
@@ -32,11 +42,49 @@ class _AccountsPageState extends State<AccountsPage> {
   final TextEditingController _search = TextEditingController();
   _AccountFilter _filter = _AccountFilter.all;
   bool _busyAll = false;
+  RangePreset _creditRange = RangePreset.today;
+  UsageData? _creditUsage;
+  bool _creditLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadCredit());
+  }
 
   @override
   void dispose() {
     _search.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadCredit({bool force = false}) async {
+    if (!mounted) return;
+    setState(() => _creditLoading = true);
+    try {
+      final data = await context.read<AppState>().usageFor(_creditRange, force: force);
+      if (!mounted) return;
+      setState(() {
+        _creditUsage = data;
+        _creditLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _creditLoading = false);
+    }
+  }
+
+  Future<void> _refreshAll() async {
+    final state = context.read<AppState>();
+    await state.refresh();
+    if (!mounted) return;
+    await _loadCredit(force: true);
+  }
+
+  void _setCreditRange(RangePreset r) {
+    if (r == _creditRange) return;
+    setState(() => _creditRange = r);
+    _loadCredit();
   }
 
   bool _match(Account a) {
@@ -68,6 +116,12 @@ class _AccountsPageState extends State<AccountsPage> {
         if (r != 0) return r;
         return (b.credits ?? 0).compareTo(a.credits ?? 0);
       });
+    final creditMap = <String, List<CreditUsage>>{};
+    for (final c in _creditUsage?.creditByAccount ?? const <CreditUsage>[]) {
+      creditMap.putIfAbsent(c.key, () => []).add(c);
+    }
+    final totalUnits = _creditUsage?.totals.creditUnits ?? const <CreditUsage>[];
+    final rangeWord = _rangeWord(_creditRange);
 
     return Column(
       children: [
@@ -132,9 +186,78 @@ class _AccountsPageState extends State<AccountsPage> {
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 1, 16, 2),
+          child: Row(
+            children: [
+              PopupMenuButton<RangePreset>(
+                initialValue: _creditRange,
+                onSelected: _setCreditRange,
+                tooltip: '切换消耗统计区间',
+                position: PopupMenuPosition.under,
+                color: Theme.of(context).cardTheme.color,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                itemBuilder: (_) => [
+                  for (final r in const [RangePreset.today, RangePreset.d7, RangePreset.d30, RangePreset.all])
+                    PopupMenuItem(
+                      value: r,
+                      height: 38,
+                      child: Text(
+                        '${_rangeWord(r)}消耗',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: r == _creditRange ? FontWeight.w700 : FontWeight.w400,
+                          color: r == _creditRange ? theme.colorScheme.primary : null,
+                        ),
+                      ),
+                    ),
+                ],
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(8, 5, 4, 5),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.local_fire_department_rounded, size: 13, color: theme.colorScheme.primary),
+                      const SizedBox(width: 3),
+                      Text(
+                        '$rangeWord消耗',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                      Icon(Icons.arrow_drop_down_rounded, size: 16, color: theme.colorScheme.primary),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _creditLoading && _creditUsage == null
+                    ? Text('积分消耗加载中…', style: theme.textTheme.labelSmall)
+                    : Text(
+                        creditSummary(totalUnits, empty: '暂无扣费记录'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: RefreshIndicator(
-            onRefresh: () => state.refresh(),
+            onRefresh: _refreshAll,
             color: theme.colorScheme.primary,
             backgroundColor: Theme.of(context).cardTheme.color,
             child: accounts.isEmpty
@@ -158,7 +281,15 @@ class _AccountsPageState extends State<AccountsPage> {
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (context, i) => _AccountCard(
                       account: accounts[i],
-                      onTap: () => _showDetail(context, accounts[i]),
+                      creditUnits: creditMap[accounts[i].uid] ?? const [],
+                      creditLoaded: _creditUsage != null,
+                      rangeWord: rangeWord,
+                      onTap: () => _showDetail(
+                        context,
+                        accounts[i],
+                        creditMap[accounts[i].uid] ?? const [],
+                        rangeWord,
+                      ),
                     ),
                   ),
           ),
@@ -167,19 +298,37 @@ class _AccountsPageState extends State<AccountsPage> {
     );
   }
 
-  void _showDetail(BuildContext context, Account account) {
+  void _showDetail(
+    BuildContext context,
+    Account account,
+    List<CreditUsage> creditUnits,
+    String rangeWord,
+  ) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _AccountSheet(account: account),
+      builder: (_) => _AccountSheet(
+        account: account,
+        creditUnits: creditUnits,
+        rangeWord: rangeWord,
+      ),
     );
   }
 }
 
 class _AccountCard extends StatelessWidget {
-  const _AccountCard({required this.account, required this.onTap});
+  const _AccountCard({
+    required this.account,
+    required this.creditUnits,
+    required this.creditLoaded,
+    required this.rangeWord,
+    required this.onTap,
+  });
 
   final Account account;
+  final List<CreditUsage> creditUnits;
+  final bool creditLoaded;
+  final String rangeWord;
   final VoidCallback onTap;
 
   @override
@@ -273,26 +422,47 @@ class _AccountCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                account.credits == null ? '—' : Fmt.credit(account.credits),
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 96),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  account.credits == null ? '—' : Fmt.credit(account.credits),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                account.successRate == null ? '无请求' : '成功 ${Fmt.pct(account.successRate, digits: 0)}',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 10,
-                  color: (account.successRate ?? 100) >= 95 ? colors.success : colors.warning,
+                const SizedBox(height: 3),
+                Text(
+                  account.successRate == null ? '无请求' : '成功 ${Fmt.pct(account.successRate, digits: 0)}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10,
+                    color: (account.successRate ?? 100) >= 95 ? colors.success : colors.warning,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                Tooltip(
+                  message: '$rangeWord消耗',
+                  child: Text(
+                    creditLoaded
+                        ? '消耗 ${creditSummary(creditUnits, empty: '0 积分')}'
+                        : '消耗 —',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: creditLoaded && creditUnits.isNotEmpty
+                          ? theme.colorScheme.primary
+                          : theme.textTheme.labelSmall?.color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -301,8 +471,10 @@ class _AccountCard extends StatelessWidget {
 }
 
 class _AccountSheet extends StatefulWidget {
-  const _AccountSheet({required this.account});
+  const _AccountSheet({required this.account, this.creditUnits = const [], this.rangeWord = '今日'});
   final Account account;
+  final List<CreditUsage> creditUnits;
+  final String rangeWord;
 
   @override
   State<_AccountSheet> createState() => _AccountSheetState();
@@ -458,6 +630,11 @@ class _AccountSheetState extends State<_AccountSheet> {
                 children: [
                   MetricRow(label: '剩余积分', value: Fmt.credit(a.credits)),
                   MetricRow(label: '累计获得', value: Fmt.credit(a.creditsTotal)),
+                  MetricRow(
+                    label: '${widget.rangeWord}消耗',
+                    value: creditSummary(widget.creditUnits, empty: '0 积分'),
+                    valueColor: widget.creditUnits.isEmpty ? null : theme.colorScheme.primary,
+                  ),
                   if (a.creditsExpiring != null && a.creditsExpiring! > 0)
                     MetricRow(
                       label: '即将过期',

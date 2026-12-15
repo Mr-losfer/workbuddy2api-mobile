@@ -230,6 +230,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                             for (final a in accounts) ...[
                               _ProviderCard(
                                 account: a,
+                                usage: state.providersData.usageForAccount(a.id),
                                 busy: _busyId == a.id,
                                 onTap: () => _showDetail(a),
                                 onLiveness: () => _liveness(a),
@@ -278,6 +279,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       isScrollControlled: true,
       builder: (_) => _ProviderSheet(
         account: a,
+        usage: context.read<AppState>().providersData.usageForAccount(a.id),
         onAction: (action, {body, required label}) {
           Navigator.of(context).pop();
           _run(a, action, body: body, label: label);
@@ -294,6 +296,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
 class _ProviderCard extends StatelessWidget {
   const _ProviderCard({
     required this.account,
+    this.usage = const [],
     required this.busy,
     required this.onTap,
     required this.onLiveness,
@@ -303,6 +306,7 @@ class _ProviderCard extends StatelessWidget {
   });
 
   final ProviderAccount account;
+  final List<ProviderUsage> usage;
   final bool busy;
   final VoidCallback onTap;
   final VoidCallback onLiveness;
@@ -327,6 +331,7 @@ class _ProviderCard extends StatelessWidget {
     final total = quota?.total ?? 0;
     final used = quota?.used ?? 0;
     final ratio = total > 0 ? (used / total).clamp(0.0, 1.0) : null;
+    final spent = providerChargeSummary(usage, empty: '');
 
     return AppCard(
       padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
@@ -405,6 +410,19 @@ class _ProviderCard extends StatelessWidget {
                       color: live == null ? null : (live.ok ? colors.success : colors.danger),
                     ),
                   ),
+                  if (spent.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      '累计消耗 $spent',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -516,9 +534,15 @@ class _MiniAction extends StatelessWidget {
 }
 
 class _ProviderSheet extends StatelessWidget {
-  const _ProviderSheet({required this.account, required this.onAction, required this.onLiveness});
+  const _ProviderSheet({
+    required this.account,
+    this.usage = const [],
+    required this.onAction,
+    required this.onLiveness,
+  });
 
   final ProviderAccount account;
+  final List<ProviderUsage> usage;
   final void Function(String action, {Map<String, dynamic>? body, required String label}) onAction;
   final VoidCallback onLiveness;
 
@@ -555,6 +579,12 @@ class _ProviderSheet extends StatelessWidget {
               child: Column(
                 children: [
                   MetricRow(label: '额度', value: a.quotaText),
+                  if (providerChargeSummary(usage, empty: '').isNotEmpty)
+                    MetricRow(
+                      label: '历史累计消耗',
+                      value: providerChargeSummary(usage, empty: ''),
+                      valueColor: theme.colorScheme.primary,
+                    ),
                   if (quota?.used != null || quota?.total != null)
                     MetricRow(
                       label: '已用 / 总额',

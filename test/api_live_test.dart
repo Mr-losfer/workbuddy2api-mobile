@@ -40,6 +40,13 @@ void main() {
       expect(today.byModel, isNotEmpty);
       expect(today.series, isNotEmpty);
       expect(today.totals.requests, greaterThan(today.totals.errors));
+      // 积分消耗：多平台时顶层 credits=0，改由 credit_by_unit 分开统计。
+      expect(today.totals.creditUnits, isNotEmpty);
+      expect(today.creditByAccount, isNotEmpty);
+      expect(today.creditByModel, isNotEmpty);
+      expect(today.byModel.first.creditUnits, isNotEmpty);
+      print('credit: units=${today.totals.creditUnits.map((e) => '${e.unitKey}=${e.credits}').toList()} '
+          'accounts=${today.creditByAccount.length} models=${today.creditByModel.length}');
     }, skip: skip);
 
     test('request_metrics 可解析', () async {

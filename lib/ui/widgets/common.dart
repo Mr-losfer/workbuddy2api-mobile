@@ -2,6 +2,8 @@ import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 
+import '../../core/format.dart';
+import '../../core/models.dart';
 import '../theme/app_theme.dart';
 
 /// 基础卡片：统一圆角 / 描边 / 内边距，支持轻微渐变。
@@ -490,4 +492,65 @@ class CardTitle extends StatelessWidget {
 
 extension FmtCtx on BuildContext {
   AppColors get c => colors;
+}
+
+/// 积分消耗标签：单平台显示「523.4 积分」，多平台逐项显示「WorkBuddy 523.4 积分」。
+/// 不同平台的积分单位不可相加，因此按计费单位分别展示。
+class CreditUnitsChips extends StatelessWidget {
+  const CreditUnitsChips({
+    super.key,
+    required this.units,
+    this.emptyText = '—',
+    this.alignment = WrapAlignment.end,
+  });
+
+  final List<CreditUsage> units;
+  final String emptyText;
+  final WrapAlignment alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final labelStyle = theme.textTheme.labelSmall?.copyWith(fontSize: 10, fontWeight: FontWeight.w500);
+    if (units.isEmpty) {
+      return Text(
+        emptyText,
+        style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5, fontWeight: FontWeight.w600),
+      );
+    }
+    final multi = units.length > 1;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 5,
+      alignment: alignment,
+      children: [
+        for (final u in units)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  if (multi || u.unitKey != 'workbuddy:credits')
+                    TextSpan(text: '${u.unitPlatform} ', style: labelStyle?.copyWith(fontWeight: FontWeight.w600)),
+                  TextSpan(
+                    text: Fmt.credit(u.credits),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: theme.colorScheme.onSurface,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  TextSpan(text: ' 积分', style: labelStyle),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

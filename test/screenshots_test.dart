@@ -257,4 +257,43 @@ void main() {
       },
     );
   });
+
+  testWidgets('15 usage credit', (tester) async {
+    await _shoot(
+      tester,
+      _frame(_seed(), const ShellPage(initialIndex: 1, autoCheck: false)),
+      '15_usage_credit',
+      after: () async {
+        await tester.drag(find.byType(ListView).first, const Offset(0, -520));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      },
+    );
+  });
+
+  testWidgets('16 home models', (tester) async {
+    await _shoot(
+      tester,
+      _frame(_seed(), const ShellPage(autoCheck: false)),
+      '16_home_models',
+      after: () async {
+        await tester.drag(find.byType(ReorderableListView).first, const Offset(0, -620));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      },
+    );
+  });
+
+  testWidgets('17 usage breakdown', (tester) async {
+    await _shoot(
+      tester,
+      _frame(_seed(), const ShellPage(initialIndex: 1, autoCheck: false)),
+      '17_usage_breakdown',
+      after: () async {
+        await tester.drag(find.byType(ListView).first, const Offset(0, -1250));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      },
+    );
+  });
 }

@@ -97,6 +97,8 @@ class _UsagePageState extends State<UsagePage> {
                       else ...[
                         _SummaryCard(data: data ?? UsageData.empty, range: _range),
                         const SizedBox(height: 12),
+                        _CreditCard(data: data ?? UsageData.empty, range: _range),
+                        const SizedBox(height: 12),
                         _BreakdownCard(data: data ?? UsageData.empty, tab: _tab, onTab: (t) => setState(() => _tab = t)),
                         const SizedBox(height: 12),
                         _RangeNote(data: data, range: _range),
@@ -121,6 +123,8 @@ class _SummaryCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = context.colors;
     final t = data.totals;
+    final units = t.creditUnits;
+    final single = units.length == 1 ? units.first : null;
 
     return AppCard(
       child: Column(
@@ -177,12 +181,15 @@ class _SummaryCard extends StatelessWidget {
               _Metric(label: '输入 token', value: Fmt.tokens(t.promptTokens)),
               _Metric(label: '输出 token', value: Fmt.tokens(t.completionTokens)),
               _Metric(
-                label: '上游积分',
-                value: t.credits > 0 ? Fmt.credit(t.credits) : '—',
+                label: '消耗积分',
+                value: single != null
+                    ? Fmt.credit(single.credits)
+                    : (units.length > 1 ? '${units.length} 个平台' : '—'),
+                color: units.isNotEmpty ? theme.colorScheme.primary : null,
               ),
               _Metric(
                 label: '每百万 token',
-                value: t.creditsPer1m == null ? '—' : Fmt.credit(t.creditsPer1m),
+                value: single?.creditsPer1m == null ? '—' : Fmt.credit(single!.creditsPer1m),
               ),
             ],
           ),
@@ -276,11 +283,29 @@ class _BreakdownCard extends StatelessWidget {
                             style: theme.textTheme.labelSmall?.copyWith(fontSize: 10)),
                       ),
                       Expanded(
-                        child: Text(
-                          rows[i].displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(fontSize: 12.5),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              rows[i].displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(fontSize: 12.5),
+                            ),
+                            if (rows[i].creditUnits.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                '消耗 ${creditSummary(rows[i].creditUnits)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                       Text(
@@ -374,6 +399,230 @@ class _Segmented extends StatelessWidget {
   }
 }
 
+class _CreditCard extends StatefulWidget {
+  const _CreditCard({required this.data, required this.range});
+
+  final UsageData data;
+  final RangePreset range;
+
+  @override
+  State<_CreditCard> createState() => _CreditCardState();
+}
+
+class _CreditCardState extends State<_CreditCard> {
+  int _tab = 0;
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final data = widget.data;
+    final totals = data.totals;
+    final units = totals.creditUnits;
+    final rows = _tab == 0 ? data.creditByAccount : data.creditByModel;
+    final shown = _expanded ? rows.length : (rows.length > 6 ? 6 : rows.length);
+
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('积分消耗', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(width: 8),
+              Pill(label: widget.range.label, dense: true),
+              const Spacer(),
+              if (units.isNotEmpty)
+                Text('${Fmt.count(totals.creditSampleTotal)} 笔已知扣费',
+                    style: theme.textTheme.labelSmall),
+            ],
+          ),
+          if (units.isEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              '这个区间没有上游返回积分的扣费记录（升级前只有 token 的历史不会伪造积分）。',
+              style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5, height: 1.5),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            for (var i = 0; i < units.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              _CreditUnitBlock(
+                unit: units[i],
+                showLabel: units.length > 1 || units[i].unitKey != 'workbuddy:credits',
+              ),
+            ],
+            if (rows.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _Segmented(
+                labels: const ['按账号', '按模型'],
+                index: _tab,
+                onChanged: (v) => setState(() {
+                  _tab = v;
+                  _expanded = false;
+                }),
+              ),
+              const SizedBox(height: 6),
+              for (var i = 0; i < shown; i++)
+                _CreditRow(
+                  usage: rows[i],
+                  isModel: _tab == 1,
+                  showUnit: rows[i].unitKey != 'workbuddy:credits' || _tab == 1 && rows.length > 1 && units.length > 1,
+                ),
+              if (rows.length > 6)
+                Center(
+                  child: TextButton(
+                    onPressed: () => setState(() => _expanded = !_expanded),
+                    child: Text(_expanded ? '收起' : '展开全部 ${rows.length} 项'),
+                  ),
+                ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CreditUnitBlock extends StatelessWidget {
+  const _CreditUnitBlock({required this.unit, required this.showLabel});
+
+  final CreditUsage unit;
+  final bool showLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: primary.withOpacity(0.07),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: primary.withOpacity(0.10)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.local_fire_department_rounded, size: 13, color: primary),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        showLabel ? unit.unitLabel : '消耗积分',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(Fmt.credit(unit.credits), style: AppTheme.numeric(context, size: 24)),
+                    const SizedBox(width: 5),
+                    Text('积分', style: theme.textTheme.bodySmall?.copyWith(fontSize: 11)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text('${Fmt.count(unit.creditSamples)} 笔已知扣费',
+                  style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5)),
+              const SizedBox(height: 3),
+              Text(
+                unit.creditsPer1m == null ? '— / 1M token' : '${Fmt.credit(unit.creditsPer1m)} / 1M token',
+                style: theme.textTheme.labelSmall?.copyWith(fontSize: 10),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CreditRow extends StatelessWidget {
+  const _CreditRow({required this.usage, required this.isModel, required this.showUnit});
+
+  final CreditUsage usage;
+  final bool isModel;
+  final bool showUnit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final name = isModel ? (usage.key.isEmpty ? '未命名' : usage.key) : usage.displayName;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(fontSize: 12.5, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    if (isModel && usage.rate != null && usage.rate!.isNotEmpty) ...[
+                      const SizedBox(width: 5),
+                      Pill(label: '倍率 ${usage.rate}', dense: true),
+                    ],
+                    if (showUnit) ...[
+                      const SizedBox(width: 5),
+                      Pill(label: usage.unitPlatform, dense: true),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${Fmt.count(usage.creditSamples)} 笔 · '
+                  '${usage.creditsPer1m == null ? '—' : Fmt.credit(usage.creditsPer1m)} / 1M token',
+                  style: theme.textTheme.labelSmall?.copyWith(fontSize: 10),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            Fmt.credit(usage.credits),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(width: 3),
+          Text('积分', style: theme.textTheme.labelSmall?.copyWith(fontSize: 10)),
+        ],
+      ),
+    );
+  }
+}
+
 class _RangeNote extends StatelessWidget {
   const _RangeNote({required this.data, required this.range});
   final UsageData? data;
@@ -390,7 +639,8 @@ class _RangeNote extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '统计口径：网关本地用量账本，按整点对齐；「今天」以手机本地 00:00 起算。',
+            '统计口径：网关本地用量账本，按整点对齐；「今天」以手机本地 00:00 起算。\n'
+            '积分消耗仅统计上游返回积分的请求；多平台计费单位不同，按平台分开统计、不相加。',
             style: theme.textTheme.labelSmall?.copyWith(height: 1.5),
           ),
           if (since != null) ...[

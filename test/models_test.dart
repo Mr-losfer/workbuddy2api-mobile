@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wb_panel/core/format.dart';
 import 'package:wb_panel/core/models.dart';
 
 /// 用上游 1.16.0-beta.14 的真实字段形状做解析回归，不依赖网络。
@@ -258,5 +259,147 @@ void main() {
     expect(m.platformLabel, '商汤小浣熊 国内');
     final legacy = AiModel.fromJson({'id': 'cn:claude-sonnet-4-5'});
     expect(legacy.platformLabel, 'WorkBuddy 国内');
+  });
+
+  group('积分消耗解析', () {
+    test('多平台 credit_by_unit 不强行相加', () {
+      final t = UsageTotals.fromJson({
+        'requests': 100,
+        'credits': 0,
+        'credit_samples': 0,
+        'credit_by_unit': [
+          {
+            'unit': 'workbuddy:credits',
+            'key': 'workbuddy:credits',
+            'requests': 80,
+            'credits': 52.5,
+            'credit_samples': 80,
+            'credit_tokens': 1000000,
+            'credits_per_1m_tokens': 52.5,
+          },
+          {
+            'unit': 'traework:cn:credits',
+            'key': 'traework:cn:credits',
+            'requests': 20,
+            'credits': 8.4,
+            'credit_samples': 20,
+            'credit_tokens': 200000,
+            'credits_per_1m_tokens': 42,
+          },
+        ],
+      });
+      expect(t.hasCredit, isTrue);
+      expect(t.singleUnit, isFalse);
+      expect(t.creditUnits, hasLength(2));
+      expect(t.creditUnits.first.unitLabel, 'WorkBuddy 积分');
+      expect(t.creditUnits.last.unitLabel, 'TraeWork 国内积分');
+      expect(t.creditSampleTotal, 100);
+      expect(creditSummary(t.creditUnits), 'WorkBuddy\u00A052.5 · TraeWork\u00A0国内\u00A08.4');
+      expect(workbuddyCredits(t.creditUnits), 52.5);
+    });
+
+    test('旧版单平台退回顶层 credits', () {
+      final t = UsageTotals.fromJson({
+        'requests': 10,
+        'credits': 3.5,
+        'credit_samples': 10,
+        'credit_unit': 'workbuddy:credits',
+        'credits_per_1m_tokens': 35,
+      });
+      expect(t.creditUnits, hasLength(1));
+      expect(t.creditUnits.single.credits, 3.5);
+      expect(t.singleUnit, isTrue);
+      expect(creditSummary(t.creditUnits), '3.5 积分');
+      expect(creditSummary(const [], empty: '0 积分'), '0 积分');
+    });
+
+    test('UsageData 解析 credit_by_account / credit_by_model 与行级 credit_by_unit', () {
+      final d = UsageData.fromJson({
+        'totals': {'requests': 2, 'credits': 3, 'credit_samples': 2, 'credit_unit': 'workbuddy:credits'},
+        'by_account': [
+          {
+            'key': 'uid_1',
+            'extra': '主号',
+            'requests': 2,
+            'total_tokens': 100,
+            'credits': 0,
+            'credit_samples': 0,
+            'credit_by_unit': [
+              {'unit': 'workbuddy:credits', 'key': 'workbuddy:credits', 'credits': 2.5, 'credit_samples': 2},
+            ],
+          },
+        ],
+        'credit_by_account': [
+          {
+            'unit': 'workbuddy:credits',
+            'key': 'uid_1',
+            'realm': 'cn',
+            'nickname': '主号',
+            'requests': 2,
+            'credits': 2.5,
+            'credit_samples': 2,
+            'credit_tokens': 100,
+            'credits_per_1m_tokens': 25000,
+          },
+        ],
+        'credit_by_model': [
+          {
+            'unit': 'workbuddy:credits',
+            'key': 'claude-sonnet-4-5',
+            'rate': '0.52',
+            'requests': 2,
+            'credits': 2.5,
+            'credit_samples': 2,
+            'credit_tokens': 100,
+            'credits_per_1m_tokens': 25000,
+          },
+        ],
+        'window_from': '2026-12-15T00:00:00+08:00',
+      });
+      expect(d.byAccount.single.creditUnits.single.credits, 2.5);
+      expect(d.creditsForAccount('uid_1').single.nickname, '主号');
+      expect(d.creditByModel.single.rate, '0.52');
+      expect(d.creditByModel.single.unitLabel, 'WorkBuddy 积分');
+      expect(d.windowFrom, isNotNull);
+      expect(creditSummary(d.byAccount.single.creditUnits), '2.5 积分');
+    });
+
+    test('ProviderUsage 解析 charge_known 并汇总历史消耗', () {
+      final d = ProvidersData.fromJson({
+        'usage': [
+          {
+            'target': 'traework:cn',
+            'account_id': 'a',
+            'model': 'm1',
+            'requests': 10,
+            'charge': 1.5,
+            'charge_known': 9,
+            'unit': '积分',
+          },
+          {
+            'target': 'traework:cn',
+            'account_id': 'a',
+            'model': 'm2',
+            'requests': 5,
+            'charge': 0.5,
+            'charge_known': 5,
+            'unit': '积分',
+          },
+          {
+            'target': 'qoder:cn',
+            'account_id': 'b',
+            'model': 'm3',
+            'requests': 3,
+            'charge': 0,
+            'charge_known': 0,
+            'unit': '积分',
+          },
+        ],
+      });
+      expect(d.usageForAccount('a'), hasLength(2));
+      expect(d.usage.first.chargeKnown, 9);
+      expect(providerChargeSummary(d.usageForAccount('a')), '2 积分');
+      expect(providerChargeSummary(d.usageForAccount('b'), empty: ''), '');
+    });
   });
 }

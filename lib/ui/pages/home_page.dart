@@ -151,6 +151,7 @@ class _CapacityCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final cap = state.capacity;
+    final todayConsumed = workbuddyCredits(state.todayUsage.totals.creditUnits);
     final modelLabel = cap.modelId.isEmpty
         ? '选择模型'
         : (state.models.where((m) => m.bareId == cap.modelId).firstOrNull?.displayName ??
@@ -239,12 +240,13 @@ class _CapacityCard extends StatelessWidget {
           Row(
             children: [
               _MiniStat(label: '剩余积分', value: Fmt.credit(cap.credits)),
+              _MiniStat(label: '今日消耗积分', value: todayConsumed == null ? '—' : Fmt.credit(todayConsumed)),
               _MiniStat(
                 label: '中位单价',
                 value: cap.costPer1k == null ? '—' : '${cap.costPer1k!.toStringAsFixed(2)}/1k',
               ),
               _MiniStat(
-                label: '按今日用量可撑',
+                label: '可撑天数',
                 value: cap.daysLeft == null || cap.daysLeft! <= 0
                     ? '—'
                     : cap.daysLeft! >= 999
@@ -589,7 +591,65 @@ class _UsageCard extends StatelessWidget {
               Text('${Fmt.count(totals.requests)} 次请求', style: theme.textTheme.bodySmall),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary.withOpacity(0.07),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: theme.colorScheme.primary.withOpacity(0.10)),
+            ),
+            child: totals.creditUnits.length > 1
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.local_fire_department_rounded, size: 15, color: theme.colorScheme.primary),
+                          const SizedBox(width: 5),
+                          Text(
+                            '今日消耗积分',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.onSurface,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text('按平台分开统计', style: theme.textTheme.labelSmall?.copyWith(fontSize: 9.5)),
+                        ],
+                      ),
+                      const SizedBox(height: 7),
+                      CreditUnitsChips(
+                        units: totals.creditUnits,
+                        emptyText: '暂无扣费',
+                        alignment: WrapAlignment.start,
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Icon(Icons.local_fire_department_rounded, size: 15, color: theme.colorScheme.primary),
+                      const SizedBox(width: 5),
+                      Text(
+                        '今日消耗积分',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: CreditUnitsChips(units: totals.creditUnits, emptyText: '暂无扣费'),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+          const SizedBox(height: 10),
           UsageTrendChart(points: week.series, height: 140),
           const SizedBox(height: 12),
           Row(
@@ -701,15 +761,34 @@ class _ModelsCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 10),
                   SizedBox(
-                    width: 62,
-                    child: Text(
-                      Fmt.tokens(top[i].totalTokens),
-                      textAlign: TextAlign.right,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                    width: 72,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          Fmt.tokens(top[i].totalTokens),
+                          textAlign: TextAlign.right,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        if (top[i].creditUnits.isNotEmpty) ...[
+                          const SizedBox(height: 1),
+                          Text(
+                            creditSummary(top[i].creditUnits),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ],

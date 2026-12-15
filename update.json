@@ -1,47 +1,39 @@
 {
-  "version": "1.1.0",
-  "versionCode": 2,
+  "version": "1.1.1",
+  "versionCode": 3,
   "min_supported": 1,
   "date": "2026-12-15",
-  "apk_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/download/v1.1.0/wb-panel-1.1.0.apk",
-  "release_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/tag/v1.1.0",
-  "size": 56915834,
-  "notes": "跟进后端 1.16.0-beta.14：新增平台账号管理（含商汤小浣熊）、积分到期与流水、运行日志，以及账号备注 / 优先级 / 测活等运维能力。",
+  "apk_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/download/v1.1.1/wb-panel-1.1.1.apk",
+  "release_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/tag/v1.1.1",
+  "size": 57014281,
+  "notes": "补齐消耗积分展示：首页今日消耗积分、用量页积分消耗卡片（按区间 / 平台 / 账号 / 模型）、账号页区间消耗；修复多平台计费单位不同时消耗积分不显示的问题。",
   "changelog": [
     {
-      "type": "feature",
-      "text": "新增「平台账号」页：统一管理各平台账号，支持测活、查额度、签到、领移动分（商汤小浣熊 raccoon:cn）与批量操作",
-      "highlight": true
-    },
-    {
-      "type": "feature",
-      "text": "首页新增「积分到期」卡片：按最早到期时间倒计时列出临期积分；设置页新增「积分与到期」，含额度包构成与逐笔积分流水",
-      "highlight": true
-    },
-    {
-      "type": "feature",
-      "text": "账号运维增强：支持测活、编辑备注与优先级，展示模型级限额、屏蔽模型（自动 / 手动）与冷却原因",
-      "highlight": true
-    },
-    {
-      "type": "feature",
-      "text": "新增「运行日志」页：任务 / 系统频道切换、关键字搜索与日志级别筛选"
-    },
-    {
-      "type": "feature",
-      "text": "模型目录支持按平台筛选；请求明细展示平台来源与缓存命中次数"
-    },
-    {
-      "type": "feature",
-      "text": "设置页展示服务端版本与已运行时长，新增平台账号 / 积分与到期 / 运行日志入口"
-    },
-    {
       "type": "fix",
-      "text": "积分统计排除已禁用账号，全站剩余积分与预计可用 token 口径与后端保持一致"
+      "text": "修复多平台（WorkBuddy / TraeWork / Qoder / 商汤小浣熊）计费单位不同时消耗积分显示为空的问题，改为读取 credit_by_unit / credit_by_account / credit_by_model，按平台分开统计、互不相加",
+      "highlight": true
+    },
+    {
+      "type": "feature",
+      "text": "首页新增「今日消耗积分」：模型可用量卡片与用量趋势卡片直接展示今日各平台消耗积分，模型消耗卡片显示近 7 天模型消耗积分",
+      "highlight": true
+    },
+    {
+      "type": "feature",
+      "text": "用量页新增「积分消耗」卡片：按所选时间范围（今天 / 24 小时 / 3 天 / 7 天 / 30 天 / 全部）汇总总消耗积分、已扣费样本与积分/1M token，支持按账号 / 按模型查看明细并展开全部",
+      "highlight": true
+    },
+    {
+      "type": "feature",
+      "text": "账号页支持切换今日 / 近 7 天 / 近 30 天 / 全部消耗统计：顶部显示全站区间消耗，每张账号卡片与详情页显示对应账号的区间消耗"
+    },
+    {
+      "type": "feature",
+      "text": "用量明细（模型 / 账号 / 密钥）逐行展示消耗积分；平台账号卡片与详情显示历史累计消耗（含已知扣费次数）"
     },
     {
       "type": "ui",
-      "text": "账号卡片新增临期、模型限额、代理受限等标签；首页布局新增「积分到期」卡片，可长按拖动排序"
+      "text": "新增积分消耗、模型消耗积分、用量明细 3 张界面截图，同步更新 README 与更新日志"
     }
   ]
 }

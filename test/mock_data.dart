@@ -120,9 +120,70 @@ Overview mockOverview() {
 
 const _models = ['claude-sonnet-4-5', 'gpt-5.1-codex', 'gemini-2.5-pro', 'claude-opus-4.5'];
 const _modelTotals = [72300000, 31200000, 14800000, 7900000];
+const _modelCredits = [286.4, 112.5, 78.5, 46.0];
+const _modelSamples = [1950, 720, 560, 380];
+const _modelPer1m = [4400.0, 4100.0, 3900.0, 5200.0];
+const _weekModelCredits = [2210.0, 680.0, 380.6, 150.0];
+const _weekModelSamples = [15000, 4200, 2800, 1800];
+const _wbUnit = 'workbuddy:credits';
+
+CreditUsage _mockCredit(
+  String key,
+  double credits,
+  int samples, {
+  String? nickname,
+  String realm = 'cn',
+  String unit = _wbUnit,
+  double? per1m,
+  String? rate,
+}) =>
+    CreditUsage(
+      key: key,
+      unit: unit,
+      realm: realm,
+      nickname: nickname,
+      rate: rate,
+      credits: credits,
+      creditSamples: samples,
+      creditTokens: 0,
+      creditsPer1m: per1m ?? (samples > 0 ? credits / samples * 100 : 0),
+      requests: samples,
+    );
+
+/// 今日各账号消耗：14 个 WorkBuddy 账号合计 523.4 积分（3610 笔），
+/// 另有 TraeWork 36.8、Qoder 12.5（不同计费单位，分开统计）。
+List<CreditUsage> _mockTodayAccountCredits() => [
+      _mockCredit('uid_100000', 60.0, 420, nickname: '阿岚·主力'),
+      _mockCredit('uid_100137', 52.5, 362, nickname: '小柯·Pro'),
+      _mockCredit('uid_100274', 48.4, 334, nickname: '备用号 A'),
+      _mockCredit('uid_100411', 35.2, 243, nickname: '夜航'),
+      _mockCredit('uid_100548', 32.1, 221, nickname: 'Studio 04'),
+      _mockCredit('uid_100685', 45.0, 310, nickname: '测试号'),
+      _mockCredit('uid_100822', 58.6, 404, nickname: 'Lin'),
+      _mockCredit('uid_100959', 42.3, 292, nickname: '北辰'),
+      _mockCredit('uid_101096', 38.4, 265, nickname: 'Kite'),
+      _mockCredit('uid_101233', 36.5, 252, nickname: 'Mori'),
+      _mockCredit('uid_101370', 41.2, 284, nickname: '企业共享'),
+      _mockCredit('uid_101507', 12.0, 83, nickname: '旧号归档'),
+      _mockCredit('uid_101644', 10.7, 74, nickname: '边角料'),
+      _mockCredit('uid_101781', 10.5, 66, nickname: '临时号'),
+      _mockCredit('trae_9f2a81c4', 36.8, 142,
+          nickname: 'TraeWork 主号', realm: 'traework:cn', unit: 'traework:cn:credits', per1m: 1150.0),
+      _mockCredit('qoder_71bd0e20', 12.5, 50,
+          nickname: 'Qoder 团队号', realm: 'qoder:cn', unit: 'qoder:cn:credits', per1m: 1136.4),
+    ];
+
+List<CreditUsage> _mockTodayModelCredits() => [
+      for (var i = 0; i < _models.length; i++)
+        _mockCredit(_models[i], _modelCredits[i], _modelSamples[i],
+            per1m: _modelPer1m[i], rate: const ['0.52', '0.31', '0.18', '1.28'][i]),
+      _mockCredit('deepseek-v3.2', 36.8, 142,
+          unit: 'traework:cn:credits', realm: 'traework:cn', per1m: 1150.0),
+      _mockCredit('qwen3-coder-plus', 12.5, 50,
+          unit: 'qoder:cn:credits', realm: 'qoder:cn', per1m: 1136.4),
+    ];
 
 UsageData mockToday() {
-  final now = DateTime(2026, 12, 15, 22);
   final series = <UsagePoint>[];
   for (var h = 0; h <= 22; h++) {
     final wave = 0.35 + 0.65 * math.pow((h - 4) / 18, 2);
@@ -133,6 +194,7 @@ UsageData mockToday() {
       errors: h % 7 == 0 ? 2 : 0,
     ));
   }
+  final acctCredits = _mockTodayAccountCredits();
 
   return UsageData(
     totals: const UsageTotals(
@@ -141,9 +203,38 @@ UsageData mockToday() {
       promptTokens: 78600000,
       completionTokens: 49800000,
       totalTokens: 128400000,
-      credits: 523.4,
-      creditSamples: 3610,
-      creditsPer1m: 4075.4,
+      credits: 0,
+      creditSamples: 0,
+      creditsPer1m: null,
+      creditUnits: [
+        CreditUsage(
+          key: _wbUnit,
+          unit: _wbUnit,
+          requests: 3610,
+          credits: 523.4,
+          creditSamples: 3610,
+          creditTokens: 128400000,
+          creditsPer1m: 4075.4,
+        ),
+        CreditUsage(
+          key: 'traework:cn:credits',
+          unit: 'traework:cn:credits',
+          requests: 142,
+          credits: 36.8,
+          creditSamples: 142,
+          creditTokens: 3200000,
+          creditsPer1m: 1150.0,
+        ),
+        CreditUsage(
+          key: 'qoder:cn:credits',
+          unit: 'qoder:cn:credits',
+          requests: 50,
+          credits: 12.5,
+          creditSamples: 50,
+          creditTokens: 1100000,
+          creditsPer1m: 1136.4,
+        ),
+      ],
       cacheHitTokens: 62000000,
       cacheMissTokens: 16600000,
       avgLatencyMs: 1840,
@@ -156,8 +247,11 @@ UsageData mockToday() {
           requests: 1800 - i * 380,
           errors: 12 + i * 6,
           totalTokens: _modelTotals[i],
-          credits: 320.0 - i * 62,
-          creditsPer1m: 4400.0 - i * 300,
+          credits: _modelCredits[i],
+          creditsPer1m: _modelPer1m[i],
+          creditUnits: [
+            _mockCredit(_models[i], _modelCredits[i], _modelSamples[i], per1m: _modelPer1m[i]),
+          ],
           avgLatencyMs: 1600.0 + i * 220,
         ),
     ],
@@ -165,19 +259,43 @@ UsageData mockToday() {
       for (var i = 0; i < 6; i++)
         UsageRow(
           key: 'uid_${100000 + i * 137}',
-          extra: ['阿岚·主力', '小柯·Pro', '备用号 A', '夜航', 'Studio 04', 'Lin'][i],
+          extra: ['阿岚·主力', '小柯·Pro', '备用号 A', '夜航', 'Studio 04', '测试号'][i],
           requests: 980 - i * 120,
           errors: 4 + i * 2,
           totalTokens: 32000000 - i * 3800000,
-          credits: 180.0 - i * 21,
+          credits: acctCredits[i].credits,
+          creditUnits: [acctCredits[i]],
         ),
     ],
     byKey: [
-      const UsageRow(key: 'admin', extra: '管理员', requests: 2100, totalTokens: 76000000, credits: 310),
-      const UsageRow(key: 'key_cli', extra: 'CLI 客户端', requests: 1200, totalTokens: 38000000, credits: 150),
-      const UsageRow(key: 'key_app', extra: 'App 端', requests: 542, totalTokens: 14400000, credits: 63),
+      const UsageRow(
+        key: 'admin',
+        extra: '管理员',
+        requests: 2100,
+        totalTokens: 76000000,
+        credits: 310.4,
+        creditUnits: [CreditUsage(key: 'admin', unit: _wbUnit, credits: 310.4, creditSamples: 2100, creditsPer1m: 4084)],
+      ),
+      const UsageRow(
+        key: 'key_cli',
+        extra: 'CLI 客户端',
+        requests: 1200,
+        totalTokens: 38000000,
+        credits: 150.0,
+        creditUnits: [CreditUsage(key: 'key_cli', unit: _wbUnit, credits: 150.0, creditSamples: 1200, creditsPer1m: 3947)],
+      ),
+      const UsageRow(
+        key: 'key_app',
+        extra: 'App 端',
+        requests: 542,
+        totalTokens: 14400000,
+        credits: 63.0,
+        creditUnits: [CreditUsage(key: 'key_app', unit: _wbUnit, credits: 63.0, creditSamples: 310, creditsPer1m: 4375)],
+      ),
     ],
     series: series,
+    creditByAccount: acctCredits,
+    creditByModel: _mockTodayModelCredits(),
     buckets: 23,
     generated: '2026-12-15T22:10:00+08:00',
     since: '2026-09-16T00:00:00+08:00',
@@ -205,9 +323,37 @@ UsageData mockWeek() {
       promptTokens: 512000000,
       completionTokens: 318000000,
       totalTokens: 830000000,
-      credits: 3420.6,
-      creditSamples: 23800,
-      creditsPer1m: 4121.2,
+      credits: 0,
+      creditSamples: 0,
+      creditUnits: [
+        CreditUsage(
+          key: _wbUnit,
+          unit: _wbUnit,
+          requests: 23800,
+          credits: 3420.6,
+          creditSamples: 23800,
+          creditTokens: 830000000,
+          creditsPer1m: 4121.2,
+        ),
+        CreditUsage(
+          key: 'traework:cn:credits',
+          unit: 'traework:cn:credits',
+          requests: 612,
+          credits: 168.2,
+          creditSamples: 612,
+          creditTokens: 14626087,
+          creditsPer1m: 1150.0,
+        ),
+        CreditUsage(
+          key: 'qoder:cn:credits',
+          unit: 'qoder:cn:credits',
+          requests: 208,
+          credits: 58.4,
+          creditSamples: 208,
+          creditTokens: 5139084,
+          creditsPer1m: 1136.4,
+        ),
+      ],
       cacheHitTokens: 402000000,
       cacheMissTokens: 110000000,
       avgLatencyMs: 1910,
@@ -220,12 +366,19 @@ UsageData mockWeek() {
           requests: 11800 - i * 2400,
           errors: 80 + i * 24,
           totalTokens: _modelTotals[i] * 7,
-          credits: 2210.0 - i * 430,
+          credits: _weekModelCredits[i],
+          creditUnits: [_mockCredit(_models[i], _weekModelCredits[i], _weekModelSamples[i])],
         ),
     ],
     byAccount: mockToday().byAccount,
     byKey: mockToday().byKey,
     series: series,
+    creditByAccount: mockToday().creditByAccount,
+    creditByModel: [
+      for (var i = 0; i < _models.length; i++)
+        _mockCredit(_models[i], _weekModelCredits[i], _weekModelSamples[i],
+            rate: const ['0.52', '0.31', '0.18', '1.28'][i]),
+    ],
     buckets: 168,
     generated: '2026-12-15T22:10:00+08:00',
   );
@@ -504,6 +657,21 @@ ProvidersData mockProviders() {
         promptTokens: 42000000,
         completionTokens: 12000000,
         charge: 86.4,
+        chargeKnown: 1812,
+        tokensKnown: 1820,
+        unit: '积分',
+      ),
+      ProviderUsage(
+        target: 'qoder:cn',
+        accountId: 'qoder_71bd0e20',
+        model: 'qwen3-coder-plus',
+        requests: 460,
+        failed: 3,
+        promptTokens: 9800000,
+        completionTokens: 2400000,
+        charge: 24.6,
+        chargeKnown: 458,
+        tokensKnown: 460,
         unit: '积分',
       ),
     ],
@@ -565,8 +733,8 @@ PackagesData mockPackages() {
 }
 
 CreditLogData mockCreditLog() {
-  final now = DateTime.now();
-  String ago(int hours) => now.subtract(Duration(hours: hours)).toUtc().toIso8601String();
+  final now = DateTime(2026, 12, 15, 22, 10);
+  String ago(int hours) => now.subtract(Duration(hours: hours)).toIso8601String();
   final entries = [
     CreditEntry(time: ago(1), uid: 'uid_100000', nickname: '阿岚·主力', realm: 'cn', source: 'checkin', credit: 100),
     CreditEntry(time: ago(3), uid: 'uid_100137', nickname: '小柯·Pro', realm: 'global', source: 'checkin', credit: 100),
@@ -599,8 +767,8 @@ CreditLogData mockCreditLog() {
 }
 
 List<LogEntry> mockLogs() {
-  final now = DateTime.now();
-  String ago(int minutes) => now.subtract(Duration(minutes: minutes)).toUtc().toIso8601String();
+  final now = DateTime(2026, 12, 15, 22, 10);
+  String ago(int minutes) => now.subtract(Duration(minutes: minutes)).toIso8601String();
   return [
     LogEntry(ts: ago(1), ch: 'task', text: '[签到] 阿岚·主力 签到成功，+100 积分'),
     LogEntry(ts: ago(4), ch: 'task', text: '[签到] 小柯·Pro 今日已签到，跳过'),

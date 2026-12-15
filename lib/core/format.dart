@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import 'models.dart';
+
 /// 全站统一的数字 / 时间展示口径。
 class Fmt {
   Fmt._();
@@ -93,4 +95,42 @@ class Fmt {
   }
 
   static String day(DateTime d) => _ymd.format(d);
+}
+
+/// 积分消耗摘要：不同平台的积分计费单位不可相加，多平台时逐项列出。
+/// 单平台 WorkBuddy 显示「523.4 积分」，其他平台显示「36.8 TraeWork 国内积分」。
+String creditSummary(List<CreditUsage> units, {String empty = '—', bool short = false}) {
+  if (units.isEmpty) return empty;
+  if (units.length == 1) {
+    final u = units.first;
+    if (short) return Fmt.credit(u.credits);
+    if (u.unitKey == 'workbuddy:credits') return '${Fmt.credit(u.credits)} 积分';
+    return '${Fmt.credit(u.credits)} ${u.unitLabel.replaceAll(' ', '\u00A0')}';
+  }
+  // 平台与数值之间用不换行空格，避免折行时把平台名和金额拆开。
+  return units
+      .map((u) => '${u.unitPlatform.replaceAll(' ', '\u00A0')}\u00A0${Fmt.credit(u.credits)}')
+      .join(' · ');
+}
+
+/// WorkBuddy 积分消耗（与总览「剩余积分」同口径），无扣费样本时返回 null。
+double? workbuddyCredits(List<CreditUsage> units) {
+  for (final u in units) {
+    if (u.unitKey == 'workbuddy:credits') return u.credits;
+  }
+  return null;
+}
+
+/// 平台账号历史累计消耗（providers 接口 usage，按单位分组）。无已知扣费样本返回 [empty]。
+String providerChargeSummary(List<ProviderUsage> rows, {String empty = '—'}) {
+  final byUnit = <String, double>{};
+  var known = 0;
+  for (final r in rows) {
+    if (r.chargeKnown <= 0) continue;
+    final unit = r.unit.isEmpty ? '积分' : r.unit;
+    byUnit[unit] = (byUnit[unit] ?? 0) + r.charge;
+    known += r.chargeKnown;
+  }
+  if (known == 0) return empty;
+  return byUnit.entries.map((e) => '${Fmt.credit(e.value)} ${e.key}').join(' · ');
 }

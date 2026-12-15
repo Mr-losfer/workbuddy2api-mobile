@@ -49,6 +49,24 @@ String modelTargetOf(String id) {
   return '';
 }
 
+/// 积分计费单位所属平台：`workbuddy:credits` → WorkBuddy，`qoder:cn:credits` → Qoder 国内。
+String creditUnitPlatform(String? unit) {
+  if (unit == null || unit.isEmpty || unit == 'workbuddy:credits') return 'WorkBuddy';
+  var target = unit;
+  if (target.endsWith(':credits')) {
+    target = target.substring(0, target.length - ':credits'.length);
+  }
+  if (target == 'workbuddy') return 'WorkBuddy';
+  final name = platformName(target);
+  return name == '—' || name.isEmpty ? target : name;
+}
+
+/// 积分计费单位中文名：`WorkBuddy 积分`、`TraeWork 国内积分`。
+String creditUnitLabel(String? unit) {
+  final p = creditUnitPlatform(unit);
+  return p == 'WorkBuddy' ? 'WorkBuddy 积分' : '$p积分';
+}
+
 class TokenUsage {
   final int requests;
   final int totalTokens;
@@ -438,6 +456,93 @@ class Overview {
       );
 }
 
+/// 积分消耗聚合行：`credit_by_unit` / `credit_by_account` / `credit_by_model`。
+/// 不同平台的积分计费单位不可相加，所以始终按 [unit] 分开统计。
+class CreditUsage {
+  final String key;
+  final String? unit;
+  final String? realm;
+  final String? nickname;
+  final String? rate;
+  final int requests;
+  final double credits;
+  final int creditSamples;
+  final int creditTokens;
+  final double? creditsPer1m;
+  final int cacheHitTokens;
+  final int cacheMissTokens;
+
+  const CreditUsage({
+    required this.key,
+    this.unit,
+    this.realm,
+    this.nickname,
+    this.rate,
+    this.requests = 0,
+    this.credits = 0,
+    this.creditSamples = 0,
+    this.creditTokens = 0,
+    this.creditsPer1m,
+    this.cacheHitTokens = 0,
+    this.cacheMissTokens = 0,
+  });
+
+  String get unitKey => (unit == null || unit!.isEmpty) ? 'workbuddy:credits' : unit!;
+
+  String get unitPlatform => creditUnitPlatform(unitKey);
+
+  String get unitLabel => creditUnitLabel(unitKey);
+
+  String get displayName {
+    if (nickname != null && nickname!.isNotEmpty) return nickname!;
+    if (key.isEmpty) return '未命名';
+    final k = key.contains(':') ? key.split(':').last : key;
+    return k.length > 12 ? k.substring(0, 12) : k;
+  }
+
+  factory CreditUsage.fromJson(Map<String, dynamic> j) => CreditUsage(
+        key: _s(j['key']) ?? _s(j['unit']) ?? '',
+        unit: _s(j['unit']),
+        realm: _s(j['realm']),
+        nickname: _s(j['nickname']),
+        rate: _s(j['rate']),
+        requests: _i(j['requests']) ?? 0,
+        credits: _d(j['credits']) ?? 0,
+        creditSamples: _i(j['credit_samples']) ?? 0,
+        creditTokens: _i(j['credit_tokens']) ?? 0,
+        creditsPer1m: _d(j['credits_per_1m_tokens']),
+        cacheHitTokens: _i(j['cache_hit_tokens']) ?? 0,
+        cacheMissTokens: _i(j['cache_miss_tokens']) ?? 0,
+      );
+}
+
+/// 解析一个聚合对象里的积分消耗：优先 `credit_by_unit`（多平台互不相加），
+/// 旧版后端没有该字段时退回顶层 `credits` / `credit_samples`。
+List<CreditUsage> _creditUnitsFromJson(Map<String, dynamic> j) {
+  final listed = _l(j['credit_by_unit'])
+      .whereType<Map<String, dynamic>>()
+      .map(CreditUsage.fromJson)
+      .toList();
+  if (listed.isNotEmpty) return listed;
+  final samples = _i(j['credit_samples']) ?? 0;
+  final credits = _d(j['credits']) ?? 0;
+  if (samples <= 0 && credits <= 0) return const [];
+  final unit = _s(j['credit_unit']) ?? 'workbuddy:credits';
+  return [
+    CreditUsage(
+      key: unit,
+      unit: unit,
+      requests: _i(j['requests']) ?? 0,
+      credits: credits,
+      creditSamples: samples,
+      creditTokens: _i(j['credit_tokens']) ?? 0,
+      creditsPer1m: _d(j['credits_per_1m_tokens']),
+      cacheHitTokens: _i(j['cache_hit_tokens']) ?? 0,
+      cacheMissTokens: _i(j['cache_miss_tokens']) ?? 0,
+    ),
+  ];
+}
+
 class UsageTotals {
   final int requests;
   final int errors;
@@ -447,6 +552,7 @@ class UsageTotals {
   final double credits;
   final int creditSamples;
   final double? creditsPer1m;
+  final List<CreditUsage> creditUnits;
   final int cacheHitTokens;
   final int cacheMissTokens;
   final double avgLatencyMs;
@@ -461,6 +567,7 @@ class UsageTotals {
     this.credits = 0,
     this.creditSamples = 0,
     this.creditsPer1m,
+    this.creditUnits = const [],
     this.cacheHitTokens = 0,
     this.cacheMissTokens = 0,
     this.avgLatencyMs = 0,
@@ -476,6 +583,14 @@ class UsageTotals {
 
   double get successRate => requests == 0 ? 0 : (requests - errors) * 100 / requests;
 
+  bool get hasCredit => creditUnits.isNotEmpty;
+
+  int get creditSampleTotal =>
+      creditUnits.isEmpty ? creditSamples : creditUnits.fold(0, (s, u) => s + u.creditSamples);
+
+  /// 是否只有 WorkBuddy 一个计费单位（可把金额直接相加展示）。
+  bool get singleUnit => creditUnits.length <= 1;
+
   factory UsageTotals.fromJson(Map<String, dynamic> j) => UsageTotals(
         requests: _i(j['requests']) ?? 0,
         errors: _i(j['errors']) ?? 0,
@@ -485,6 +600,7 @@ class UsageTotals {
         credits: _d(j['credits']) ?? 0,
         creditSamples: _i(j['credit_samples']) ?? 0,
         creditsPer1m: _d(j['credits_per_1m_tokens']),
+        creditUnits: _creditUnitsFromJson(j),
         cacheHitTokens: _i(j['cache_hit_tokens']) ?? 0,
         cacheMissTokens: _i(j['cache_miss_tokens']) ?? 0,
         avgLatencyMs: _d(j['avg_latency_ms']) ?? 0,
@@ -501,6 +617,7 @@ class UsageRow {
   final int totalTokens;
   final double credits;
   final double? creditsPer1m;
+  final List<CreditUsage> creditUnits;
   final double? avgLatencyMs;
 
   const UsageRow({
@@ -512,6 +629,7 @@ class UsageRow {
     this.totalTokens = 0,
     this.credits = 0,
     this.creditsPer1m,
+    this.creditUnits = const [],
     this.avgLatencyMs,
   });
 
@@ -530,6 +648,7 @@ class UsageRow {
         totalTokens: _i(j['total_tokens']) ?? 0,
         credits: _d(j['credits']) ?? 0,
         creditsPer1m: _d(j['credits_per_1m_tokens']),
+        creditUnits: _creditUnitsFromJson(j),
         avgLatencyMs: _d(j['avg_latency_ms']),
       );
 }
@@ -568,9 +687,13 @@ class UsageData {
   final List<UsageRow> byAccount;
   final List<UsageRow> byKey;
   final List<UsagePoint> series;
+  final List<CreditUsage> creditByAccount;
+  final List<CreditUsage> creditByModel;
   final int buckets;
   final String? generated;
   final String? since;
+  final String? windowFrom;
+  final String? windowTo;
 
   const UsageData({
     this.totals = UsageTotals.zero,
@@ -578,16 +701,26 @@ class UsageData {
     this.byAccount = const [],
     this.byKey = const [],
     this.series = const [],
+    this.creditByAccount = const [],
+    this.creditByModel = const [],
     this.buckets = 0,
     this.generated,
     this.since,
+    this.windowFrom,
+    this.windowTo,
   });
 
   static const empty = UsageData();
 
+  /// 某个账号在当前区间的积分消耗（同一账号可能因计费单位不同出现多行）。
+  List<CreditUsage> creditsForAccount(String uid) =>
+      creditByAccount.where((c) => c.key == uid).toList();
+
   factory UsageData.fromJson(Map<String, dynamic> j) {
     List<UsageRow> rows(dynamic v) =>
         _l(v).whereType<Map<String, dynamic>>().map(UsageRow.fromJson).toList();
+    List<CreditUsage> credits(dynamic v) =>
+        _l(v).whereType<Map<String, dynamic>>().map(CreditUsage.fromJson).toList();
     return UsageData(
       totals: j['totals'] is Map<String, dynamic>
           ? UsageTotals.fromJson(j['totals'] as Map<String, dynamic>)
@@ -599,9 +732,13 @@ class UsageData {
           .whereType<Map<String, dynamic>>()
           .map(UsagePoint.fromJson)
           .toList(),
+      creditByAccount: credits(j['credit_by_account']),
+      creditByModel: credits(j['credit_by_model']),
       buckets: _i(j['buckets']) ?? 0,
       generated: _s(j['generated']),
       since: _s(j['since']),
+      windowFrom: _s(j['window_from']),
+      windowTo: _s(j['window_to']),
     );
   }
 }
@@ -1185,6 +1322,8 @@ class ProviderUsage {
   final int promptTokens;
   final int completionTokens;
   final double charge;
+  final int chargeKnown;
+  final int tokensKnown;
   final String unit;
 
   const ProviderUsage({
@@ -1196,6 +1335,8 @@ class ProviderUsage {
     this.promptTokens = 0,
     this.completionTokens = 0,
     this.charge = 0,
+    this.chargeKnown = 0,
+    this.tokensKnown = 0,
     this.unit = '',
   });
 
@@ -1210,6 +1351,8 @@ class ProviderUsage {
         promptTokens: _i(j['prompt_tokens']) ?? 0,
         completionTokens: _i(j['completion_tokens']) ?? 0,
         charge: _d(j['charge']) ?? 0,
+        chargeKnown: _i(j['charge_known']) ?? 0,
+        tokensKnown: _i(j['tokens_known']) ?? 0,
         unit: _s(j['unit']) ?? '',
       );
 }
@@ -1222,6 +1365,10 @@ class ProvidersData {
   const ProvidersData({this.targets = const [], this.accounts = const [], this.usage = const []});
 
   static const empty = ProvidersData();
+
+  /// 某个平台账号的历史累计用量（按模型 / 密钥分行）。
+  List<ProviderUsage> usageForAccount(String accountId) =>
+      usage.where((u) => u.accountId == accountId).toList();
 
   factory ProvidersData.fromJson(Map<String, dynamic> j) => ProvidersData(
         targets: _l(j['targets']).whereType<String>().toList(),

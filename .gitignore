@@ -49,3 +49,6 @@ test/fonts/*.otf
 /build/
 /android/.gradle/
 /android/local.properties
+
+# golden test failure snapshots
+test/failures/

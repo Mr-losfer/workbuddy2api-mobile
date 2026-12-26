@@ -64,24 +64,49 @@ String normalizeBaseUrl(String raw) {
 class ApiClient {
   final String baseUrl;
   final String apiKey;
+
+  /// 接口根路径：panel 为 `/panel/api`，manager 为 `/api`。默认保持不变。
+  final String root;
+
+  /// `'bearer'` 或 `'cookie'`，默认 `'bearer'`。
+  final String authType;
   late final Dio _dio;
 
-  ApiClient({required String baseUrl, required String apiKey})
-      : baseUrl = normalizeBaseUrl(baseUrl),
+  ApiClient({
+    required String baseUrl,
+    required String apiKey,
+    this.root = '/panel/api',
+    this.authType = 'bearer',
+  })  : baseUrl = normalizeBaseUrl(baseUrl),
         apiKey = apiKey.trim() {
     _dio = Dio(BaseOptions(
       connectTimeout: const Duration(seconds: 12),
       receiveTimeout: const Duration(seconds: 25),
       sendTimeout: const Duration(seconds: 12),
       headers: {
-        if (apiKey.isNotEmpty) 'Authorization': 'Bearer $apiKey',
+        if (apiKey.isNotEmpty)
+          (authType == 'cookie' ? 'Cookie' : 'Authorization'): authHeader,
         'Accept': 'application/json',
       },
       validateStatus: (s) => s != null && s < 500,
     ));
   }
 
-  String get _root => '$baseUrl/panel/api';
+  String get _root => '$baseUrl$root';
+
+  /// 供测试与原生桥对齐的鉴权头值。
+  String get authHeader => authType == 'cookie'
+      ? (apiKey.startsWith('wb_session=') ? apiKey : 'wb_session=$apiKey')
+      : 'Bearer $apiKey';
+
+  Future<dynamic> requestGet(String path, {Map<String, dynamic>? query}) =>
+      _get(path, query: query);
+
+  Future<dynamic> requestPost(
+    String path, {
+    Object? data,
+    Duration? receiveTimeout,
+  }) => _post(path, data: data, receiveTimeout: receiveTimeout);
 
   Future<dynamic> _get(String path, {Map<String, dynamic>? query}) async {
     try {
@@ -92,13 +117,104 @@ class ApiClient {
     }
   }
 
-  Future<dynamic> _post(String path, {Object? data}) async {
+  Future<dynamic> _post(String path,
+      {Object? data, Duration? receiveTimeout}) async {
     try {
-      final res = await _dio.post('$_root/$path', data: data ?? {});
+      final res = await _dio.post(
+        '$_root/$path',
+        data: data ?? {},
+        options: receiveTimeout == null
+            ? null
+            : Options(receiveTimeout: receiveTimeout),
+      );
       return _handle(res);
     } on DioException catch (e) {
       throw ApiException(_dioMessage(e));
     }
+  }
+
+  /// 无鉴权探测站点模式：先 `/api/healthz` 命中 manager，再 `/panel/api/overview` 命中 panel。
+  /// 先于凭据发送，避免 manager 的 401 干扰识别。
+  static Future<SiteMode> detectMode(String baseUrl) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    if (normalized.isEmpty) throw ApiException('请填写站点域名');
+    final dio = Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 12),
+      receiveTimeout: const Duration(seconds: 25),
+      sendTimeout: const Duration(seconds: 12),
+      headers: const {'Accept': 'application/json'},
+      validateStatus: (s) => s != null && s < 500,
+    ));
+    try {
+      final health = await dio.get('$normalized/api/healthz');
+      if (health.statusCode == 200 &&
+          health.data is Map &&
+          health.data['service'] == 'workbuddy-manager') {
+        return SiteMode.manager;
+      }
+    } on DioException catch (_) {
+      // 继续回退探测 panel
+    }
+    try {
+      final panel = await dio.get('$normalized/panel/api/overview');
+      if ((panel.statusCode ?? 0) < 400 && panel.data is Map) {
+        return SiteMode.panel;
+      }
+    } on DioException catch (_) {
+      // 两种模式均未命中
+    }
+    throw ApiException('无法识别站点模式，请手动选择');
+  }
+
+  /// 用户名密码换取 manager 会话 Cookie；返回 `wb_session=<token>` 存入 [Site.apiKey]。
+  /// dio 默认不持久化 Cookie，故由 `authType='cookie'` 显式发送 `Cookie` 头。
+  static Future<String> loginManager(
+    String baseUrl,
+    String username,
+    String password,
+  ) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final dio = Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 12),
+      receiveTimeout: const Duration(seconds: 25),
+      sendTimeout: const Duration(seconds: 12),
+      headers: const {'Accept': 'application/json'},
+      validateStatus: (s) => s != null && s < 500,
+    ));
+    Response res;
+    try {
+      res = await dio.post(
+        '$normalized/api/login',
+        data: {'username': username, 'password': password},
+      );
+    } on DioException catch (e) {
+      throw ApiException(_dioMessage(e));
+    }
+    final status = res.statusCode ?? 0;
+    if (status == 401 || status == 403) {
+      throw AuthException('用户名或密码错误');
+    }
+    if (status >= 400) {
+      final body = res.data;
+      final msg = body is Map
+          ? (body['detail']?.toString() ?? body['error']?.toString() ?? 'HTTP $status')
+          : 'HTTP $status';
+      throw ApiException(msg, status);
+    }
+    final cookies = res.headers['set-cookie'] as Object?;
+    final rawCookies = <String>[];
+    if (cookies is Iterable) {
+      for (final c in cookies) {
+        rawCookies.add(c.toString());
+      }
+    } else if (cookies is String) {
+      rawCookies.add(cookies);
+    }
+    for (final c in rawCookies) {
+      final match = RegExp(r'wb_session=([^;]+)').firstMatch(c);
+      if (match != null) return 'wb_session=${match.group(1)}';
+    }
+    throw AuthException('登录失败：未返回会话 Cookie');
   }
 
   dynamic _handle(Response res) {
@@ -114,7 +230,7 @@ class ApiClient {
     return res.data;
   }
 
-  String _dioMessage(DioException e) {
+  static String _dioMessage(DioException e) {
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.receiveTimeout:

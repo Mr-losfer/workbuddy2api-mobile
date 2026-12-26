@@ -2,6 +2,53 @@ import 'dart:math' as math;
 
 import 'package:wb_panel/core/models.dart';
 
+/// golden 基准生成时刻（2026-12-15 20:05 +08:00），用于固定积分包到期展示。
+final _goldenBase = DateTime(2026, 12, 15, 20, 5);
+
+/// 取「今天」的固定时分：这样 Fmt.time 只输出 HH:mm，不随日期推移多出 MM-dd 前缀。
+DateTime _todayAt(int hour, int minute, [int second = 0]) {
+  final now = DateTime.now();
+  return DateTime(now.year, now.month, now.day, hour, minute, second);
+}
+
+/// 让 Fmt.ago 在任何运行日期都稳定输出「刚刚」。
+String _justNowIso() =>
+    DateTime.now().subtract(const Duration(seconds: 10)).toUtc().toIso8601String();
+
+/// 固定到期日与剩余天数的积分包：截图不依赖 DateTime.now()，避免未来日期漂移。
+class _StableCreditPackage extends CreditPackage {
+  const _StableCreditPackage({
+    required super.name,
+    required super.remain,
+    required super.used,
+    required super.size,
+    required this.fixedExpiry,
+    required this.fixedDaysLeft,
+    super.refresh,
+  }) : super(endTime: null, expiresAtMs: null);
+
+  final DateTime fixedExpiry;
+  final int fixedDaysLeft;
+
+  @override
+  DateTime? get expiresAt => fixedExpiry;
+
+  @override
+  int? get daysLeft => fixedDaysLeft;
+}
+
+_StableCreditPackage _pkg(String name, int days,
+        {required int remain, required int used, required int size, bool refresh = false}) =>
+    _StableCreditPackage(
+      name: name,
+      remain: remain,
+      used: used,
+      size: size,
+      refresh: refresh,
+      fixedExpiry: _goldenBase.add(Duration(days: days)),
+      fixedDaysLeft: days - 1,
+    );
+
 /// 截图 / 布局回归用的稳定示例数据（不参与打包）。
 Overview mockOverview() {
   const names = [
@@ -40,7 +87,7 @@ Overview mockOverview() {
       checkinDone: i % 3 == 0,
       successCount: 2600 - i * 90,
       errTotal: 18 + i * 7,
-      lastSuccess: '2026-12-15T21:${(10 + i).toString().padLeft(2, '0')}:00Z',
+      lastSuccess: _justNowIso(),
       lastErr: i == 3 ? '11102 model unavailable' : null,
       consecutiveFails: i == 9 ? 2 : 0,
       inFlight: i < 2 ? 1 : 0,
@@ -62,14 +109,14 @@ Overview mockOverview() {
       groups: i < 3 ? const ['主力池'] : const [],
       realm: 'cn',
       rateLimitedModels: i == 3
-          ? const [RateLimitedModel(model: 'gpt-5.1-codex', kind: 'rate_limit', until: '2026-12-15T23:30:00Z')]
+          ? [RateLimitedModel(model: 'gpt-5.1-codex', kind: 'rate_limit', until: _todayAt(23, 30).toIso8601String())]
           : const [],
       blockedModels: i == 9
           ? const [BlockedModel(model: 'global:claude-opus-4.5', auto: true, reason: '11158')]
           : const [],
       lastLiveness: i < 6
           ? LivenessInfo(
-              at: '2026-12-15T20:${(10 + i).toString().padLeft(2, '0')}:00Z',
+              at: _justNowIso(),
               ok: i != 3,
               model: 'claude-sonnet-4-5',
               status: i == 3 ? 502 : 200,
@@ -297,7 +344,7 @@ UsageData mockToday() {
     creditByAccount: acctCredits,
     creditByModel: _mockTodayModelCredits(),
     buckets: 23,
-    generated: '2026-12-15T22:10:00+08:00',
+    generated: _todayAt(22, 10).toIso8601String(),
     since: '2026-09-16T00:00:00+08:00',
   );
 }
@@ -380,7 +427,7 @@ UsageData mockWeek() {
             rate: const ['0.52', '0.31', '0.18', '1.28'][i]),
     ],
     buckets: 168,
-    generated: '2026-12-15T22:10:00+08:00',
+    generated: _todayAt(22, 10).toIso8601String(),
   );
 }
 
@@ -400,7 +447,7 @@ RequestMetrics mockMetrics() {
   for (var i = 0; i < rows.length; i++) {
     final r = rows[i];
     recent.add(RequestEvent(
-      time: '2026-12-15T22:${(9 - i).toString().padLeft(2, '0')}:21+08:00',
+      time: _todayAt(22, 9 - i, 21).toIso8601String(),
       requestId: 'req_8f2a${1000 + i}',
       account: r.$2,
       accountId: 'uid_${100000 + i * 137}',
@@ -536,8 +583,8 @@ ProvidersData mockProviders() {
         ],
         validated: true,
         livenessModel: 'deepseek-v3.2',
-        lastLiveness: const LivenessInfo(
-          at: '2026-12-15T20:40:00Z',
+        lastLiveness: LivenessInfo(
+          at: _justNowIso(),
           ok: true,
           model: 'deepseek-v3.2',
           status: 200,
@@ -554,8 +601,8 @@ ProvidersData mockProviders() {
           extraCredits: 20,
           unit: '积分',
         ),
-        quota: const ProviderQuota(
-          checkedAt: '2026-12-15T21:55:00Z',
+        quota: ProviderQuota(
+          checkedAt: _justNowIso(),
           snapshot: ProviderQuotaSnapshot(
             fetchedAt: '2026-12-15T21:55:00Z',
             unit: '积分',
@@ -582,8 +629,8 @@ ProvidersData mockProviders() {
         ],
         validated: true,
         livenessModel: 'qwen3-coder-flash',
-        lastLiveness: const LivenessInfo(
-          at: '2026-12-15T19:10:00Z',
+        lastLiveness: LivenessInfo(
+          at: _justNowIso(),
           ok: true,
           model: 'qwen3-coder-flash',
           status: 200,
@@ -602,16 +649,16 @@ ProvidersData mockProviders() {
           ProviderModel(id: 'raccoon-chat', name: '小浣熊对话', tools: false, contextWindow: 128000),
         ],
         validated: true,
-        lastLiveness: const LivenessInfo(
-          at: '2026-12-15T18:30:00Z',
+        lastLiveness: LivenessInfo(
+          at: _justNowIso(),
           ok: true,
           model: 'raccoon-coder-v2',
           status: 200,
           ttfbMs: 310,
           durationMs: 1150,
         ),
-        quota: const ProviderQuota(
-          checkedAt: '2026-12-15T21:40:00Z',
+        quota: ProviderQuota(
+          checkedAt: _justNowIso(),
           snapshot: ProviderQuotaSnapshot(
             fetchedAt: '2026-12-15T21:40:00Z',
             unit: '积分',
@@ -679,8 +726,6 @@ ProvidersData mockProviders() {
 }
 
 PackagesData mockPackages() {
-  final now = DateTime.now();
-  String iso(int days) => now.add(Duration(days: days)).toUtc().toIso8601String();
   return PackagesData(accounts: [
     PackageAccount(
       uid: 'uid_100000',
@@ -689,9 +734,9 @@ PackagesData mockPackages() {
       remain: 8940,
       size: 12000,
       packages: [
-        CreditPackage(name: '每日签到包', remain: 420, used: 580, size: 1000, endTime: iso(2), expiresAtMs: now.add(const Duration(days: 2)).millisecondsSinceEpoch),
-        CreditPackage(name: '活动奖励包', remain: 2520, used: 2480, size: 5000, expiresAtMs: now.add(const Duration(days: 6)).millisecondsSinceEpoch),
-        CreditPackage(name: '月度订阅包', remain: 6000, used: 0, size: 6000, expiresAtMs: now.add(const Duration(days: 26)).millisecondsSinceEpoch, refresh: true),
+        _pkg('每日签到包', 2, remain: 420, used: 580, size: 1000),
+        _pkg('活动奖励包', 6, remain: 2520, used: 2480, size: 5000),
+        _pkg('月度订阅包', 26, remain: 6000, used: 0, size: 6000, refresh: true),
       ],
     ),
     PackageAccount(
@@ -701,8 +746,8 @@ PackagesData mockPackages() {
       remain: 5210,
       size: 8000,
       packages: [
-        CreditPackage(name: '首登赠送', remain: 1210, used: 2790, size: 4000, expiresAtMs: now.add(const Duration(days: 12)).millisecondsSinceEpoch),
-        CreditPackage(name: '团队共享包', remain: 4000, used: 0, size: 4000, endTime: iso(29), expiresAtMs: now.add(const Duration(days: 29)).millisecondsSinceEpoch),
+        _pkg('首登赠送', 12, remain: 1210, used: 2790, size: 4000),
+        _pkg('团队共享包', 29, remain: 4000, used: 0, size: 4000),
       ],
     ),
     PackageAccount(
@@ -712,13 +757,7 @@ PackagesData mockPackages() {
       remain: 1760,
       size: 2000,
       packages: [
-        CreditPackage(
-          name: '每日签到包',
-          remain: 320,
-          used: 180,
-          size: 500,
-          expiresAtMs: now.add(const Duration(days: 1)).millisecondsSinceEpoch,
-        ),
+        _pkg('每日签到包', 1, remain: 320, used: 180, size: 500),
       ],
     ),
     PackageAccount(
@@ -767,7 +806,7 @@ CreditLogData mockCreditLog() {
 }
 
 List<LogEntry> mockLogs() {
-  final now = DateTime(2026, 12, 15, 22, 10);
+  final now = _todayAt(22, 10);
   String ago(int minutes) => now.subtract(Duration(minutes: minutes)).toIso8601String();
   return [
     LogEntry(ts: ago(1), ch: 'task', text: '[签到] 阿岚·主力 签到成功，+100 积分'),

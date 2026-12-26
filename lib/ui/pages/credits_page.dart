@@ -3,12 +3,14 @@ import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/adapter.dart';
 import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/unsupported_panel.dart';
 
 String creditSourceLabel(String s) => switch (s) {
       'checkin' => '每日签到',
@@ -54,6 +56,7 @@ class _CreditsPageState extends State<CreditsPage> with SingleTickerProviderStat
   }
 
   Future<void> _loadPackages() async {
+    if (context.read<AppState>().api?.supports(Capability.packages) == false) return;
     if (mounted) setState(() => _pkgLoading = true);
     try {
       final data = await context.read<AppState>().fetchPackages();
@@ -71,6 +74,7 @@ class _CreditsPageState extends State<CreditsPage> with SingleTickerProviderStat
   }
 
   Future<void> _loadLog() async {
+    if (context.read<AppState>().api?.supports(Capability.creditLog) == false) return;
     if (mounted) setState(() => _logLoading = true);
     try {
       final data = await context
@@ -92,6 +96,19 @@ class _CreditsPageState extends State<CreditsPage> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final state = context.watch<AppState>();
+    if (state.api?.supports(Capability.packages) == false &&
+        state.api?.supports(Capability.creditLog) == false) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('积分与到期')),
+        body: UnsupportedPanel(
+          icon: Icons.savings_outlined,
+          title: '当前模式不支持积分包与流水',
+          description: '可在「账号」页查看各账号的积分余额概览。',
+          mode: state.api!.mode,
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('积分与到期'),

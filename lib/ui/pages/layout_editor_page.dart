@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/adapter.dart';
+import '../../core/models.dart';
 import '../../state/app_state.dart';
 import '../widgets/common.dart';
 
@@ -13,6 +15,15 @@ class LayoutEditorPage extends StatelessWidget {
     final theme = Theme.of(context);
     final visible = state.visibleSections;
     final hidden = state.homeOrder.where((s) => state.hiddenSections.contains(s)).toList();
+
+    bool unsupported(HomeSection s) {
+      final cap = switch (s) {
+        HomeSection.capacity => Capability.capacity,
+        HomeSection.expiry => Capability.expiry,
+        _ => null,
+      };
+      return cap != null && state.api?.supports(cap) == false;
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -44,34 +55,44 @@ class LayoutEditorPage extends StatelessWidget {
             onReorder: (oldIndex, newIndex) => state.moveSection(oldIndex, newIndex),
             itemBuilder: (context, i) {
               final s = visible[i];
+              final disabled = unsupported(s);
               return Padding(
                 key: ValueKey('v_${s.name}'),
                 padding: const EdgeInsets.only(bottom: 8),
-                child: AppCard(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-                  child: Row(
-                    children: [
-                      ReorderableDragStartListener(
-                        index: i,
-                        child: Icon(Icons.drag_indicator_rounded,
-                            size: 19, color: theme.textTheme.labelSmall?.color),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(s.title, style: theme.textTheme.titleSmall?.copyWith(fontSize: 13)),
-                            const SizedBox(height: 2),
-                            Text(s.subtitle, style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5)),
-                          ],
+                child: Opacity(
+                  opacity: disabled ? 0.5 : 1.0,
+                  child: AppCard(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                    child: Row(
+                      children: [
+                        ReorderableDragStartListener(
+                          index: i,
+                          enabled: !disabled,
+                          child: Icon(Icons.drag_indicator_rounded,
+                              size: 19, color: theme.textTheme.labelSmall?.color),
                         ),
-                      ),
-                      Switch.adaptive(
-                        value: true,
-                        onChanged: (_) => state.setSectionHidden(s, true),
-                      ),
-                    ],
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(s.title, style: theme.textTheme.titleSmall?.copyWith(fontSize: 13)),
+                              const SizedBox(height: 2),
+                              Text(
+                                disabled ? '当前模式不支持 · ${s.subtitle}' : s.subtitle,
+                                style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch.adaptive(
+                          value: true,
+                          onChanged: disabled
+                              ? null
+                              : (_) => state.setSectionHidden(s, true),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -83,32 +104,40 @@ class LayoutEditorPage extends StatelessWidget {
             for (final s in hidden)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: AppCard(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-                  child: Row(
-                    children: [
-                      Icon(Icons.visibility_off_outlined,
-                          size: 17, color: theme.textTheme.labelSmall?.color),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(s.title,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontSize: 13,
-                                  color: theme.textTheme.bodySmall?.color,
-                                )),
-                            const SizedBox(height: 2),
-                            Text(s.subtitle, style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5)),
-                          ],
+                child: Opacity(
+                  opacity: unsupported(s) ? 0.5 : 1.0,
+                  child: AppCard(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                    child: Row(
+                      children: [
+                        Icon(Icons.visibility_off_outlined,
+                            size: 17, color: theme.textTheme.labelSmall?.color),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(s.title,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontSize: 13,
+                                    color: theme.textTheme.bodySmall?.color,
+                                  )),
+                              const SizedBox(height: 2),
+                              Text(
+                                unsupported(s) ? '当前模式不支持 · ${s.subtitle}' : s.subtitle,
+                                style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      Switch.adaptive(
-                        value: false,
-                        onChanged: (_) => state.setSectionHidden(s, false),
-                      ),
-                    ],
+                        Switch.adaptive(
+                          value: false,
+                          onChanged: unsupported(s)
+                              ? null
+                              : (_) => state.setSectionHidden(s, false),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

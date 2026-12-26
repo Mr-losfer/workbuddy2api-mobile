@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/adapter.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../state/app_state.dart';
@@ -22,7 +23,14 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final sections = state.visibleSections;
+    final sections = state.visibleSections.where((s) {
+      final cap = switch (s) {
+        HomeSection.capacity => Capability.capacity,
+        HomeSection.expiry => Capability.expiry,
+        _ => null,
+      };
+      return cap == null || state.api?.supports(cap) != false;
+    }).toList();
 
     if (!state.hasData && state.refreshing) return const _HomeSkeleton();
     if (!state.hasData && state.error != null) {

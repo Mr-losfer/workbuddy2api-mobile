@@ -189,8 +189,28 @@ class LivenessInfo {
       );
 }
 
+/// 站点模式：值严格等于上游仓库名，作为 [Site.mode] 持久化。
+enum SiteMode {
+  panel('workbuddy2api-panel'),
+  manager('workbuddy-manager');
+
+  const SiteMode(this.value);
+  final String value;
+
+  String get label => value;
+
+  /// 网页版入口路径：panel 为 `/panel`，manager 为根路径。
+  String get webPath => this == panel ? '/panel' : '';
+
+  /// 缺失 / 未知一律回落 panel，保证老站点零迁移。
+  static SiteMode fromValue(String? v) => v == manager.value ? manager : panel;
+}
+
 class Account {
   final String uid;
+
+  /// manager 写操作主键（对应上游 `file`），panel 恒为 null。
+  final String? filename;
   final String? nickname;
   final String? note;
   final double? credits;
@@ -225,6 +245,7 @@ class Account {
 
   const Account({
     required this.uid,
+    this.filename,
     this.nickname,
     this.note,
     this.credits,
@@ -287,6 +308,7 @@ class Account {
 
   factory Account.fromJson(Map<String, dynamic> j) => Account(
         uid: _s(j['uid']) ?? '',
+        filename: _s(j['file']),
         nickname: _s(j['nickname']),
         note: _s(j['note']),
         credits: _d(j['credits']),
@@ -948,20 +970,37 @@ class Site {
   final String id;
   String name;
   String baseUrl;
+
+  /// 统一凭据字段：panel 的 api_key / manager 的 `wbt_` token / `wb_session=...`。
   String apiKey;
+
+  /// [SiteMode.value]，缺省 `workbuddy2api-panel`（老站点零迁移）。
+  String mode;
+
+  /// `'bearer'` 或 `'cookie'`，缺省 `'bearer'`。
+  String authType;
 
   Site({
     required this.id,
     required this.name,
     required this.baseUrl,
     required this.apiKey,
-  });
+    String? mode,
+    String? authType,
+  })  : mode = mode ?? SiteMode.panel.value,
+        authType = authType ?? 'bearer';
 
+  SiteMode get siteMode => SiteMode.fromValue(mode);
+  bool get isManager => siteMode == SiteMode.manager;
+
+  /// 不含明文凭据；凭据仍留在 `apikey_<site.id>` 的 KeyStore 键下。
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'baseUrl': baseUrl,
         'apiKey': apiKey,
+        'mode': mode,
+        'authType': authType,
       };
 
   factory Site.fromJson(Map<String, dynamic> j) => Site(
@@ -969,6 +1008,8 @@ class Site {
         name: _s(j['name']) ?? '站点',
         baseUrl: _s(j['baseUrl']) ?? '',
         apiKey: _s(j['apiKey']) ?? '',
+        mode: _s(j['mode']) ?? SiteMode.panel.value,
+        authType: _s(j['authType']) ?? 'bearer',
       );
 
   String get host {

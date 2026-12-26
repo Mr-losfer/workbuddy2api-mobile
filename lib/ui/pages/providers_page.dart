@@ -3,11 +3,14 @@ import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/adapter.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../state/app_state.dart';
+import '../shell_scope.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/unsupported_panel.dart';
 
 /// 平台账号（Trae / Qoder / 商汤小浣熊）：1.16.0-beta.12 起面板新增的能力。
 /// 支持查看额度/测活/签到，以及商汤小浣熊的「领移动分」。
@@ -32,6 +35,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Future<void> _load() async {
+    if (context.read<AppState>().api?.supports(Capability.providers) == false) return;
     final err = await context.read<AppState>().refreshProviders();
     if (!mounted) return;
     setState(() {
@@ -144,6 +148,22 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final state = context.watch<AppState>();
     final theme = Theme.of(context);
     final colors = context.colors;
+    if (state.api?.supports(Capability.providers) == false) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('平台账号')),
+        body: UnsupportedPanel(
+          icon: Icons.hub_outlined,
+          title: '当前模式不支持平台账号',
+          description: '可在「账号」页查看 WorkBuddy 账号池与签到、测活状态。',
+          mode: state.api!.mode,
+          action: FilledButton.icon(
+            onPressed: () => ShellScope.go(context, 3),
+            icon: const Icon(Icons.people_alt_outlined, size: 18),
+            label: const Text('查看账号池'),
+          ),
+        ),
+      );
+    }
     final all = state.providersData.accounts;
     final targets = <String>[];
     for (final a in all) {

@@ -38,7 +38,10 @@ class MainActivity : FlutterActivity() {
                             interval = call.argument<Int>("interval") ?: 30,
                             background = call.argument<Boolean>("background") ?: true,
                             notify = call.argument<Boolean>("notify") ?: true,
-                            rate = call.argument<Int>("rate") ?: 80
+                            rate = call.argument<Int>("rate") ?: 80,
+                            mode = call.argument<String>("mode") ?: "workbuddy2api-panel",
+                            authType = call.argument<String>("authType") ?: "bearer",
+                            token = call.argument<String>("token") ?: ""
                         )
                         WbWorker.schedule(this)
                         result.success(true)

@@ -55,6 +55,8 @@ class Store {
     }
   }
 
+  /// `mode` / `authType` 随 [Site.toJson] 自动落入 `sites_json`；
+  /// 凭据键 `_kKeyPrefix` 保持不变，老站点零迁移。
   static Future<void> saveSites(List<Site> sites) async {
     final list = sites.map((s) {
       _keyCache[s.id] = s.apiKey;

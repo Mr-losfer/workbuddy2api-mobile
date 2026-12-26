@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/adapter.dart';
 import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
@@ -386,7 +387,7 @@ class _AccountCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${account.uid.length > 10 ? account.uid.substring(0, 10) : account.uid}'
+                  '${account.filename ?? (account.uid.length > 10 ? account.uid.substring(0, 10) : account.uid)}'
                   '${account.lastSuccess != null ? ' · ${Fmt.ago(account.lastSuccess)}' : ''}',
                   style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5),
                   maxLines: 1,
@@ -560,7 +561,13 @@ class _AccountSheetState extends State<_AccountSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = context.colors;
+    final appState = context.watch<AppState>();
     final a = widget.account;
+    final id = a.filename ?? a.uid;
+    final supports = (Capability c) => appState.api?.supports(c) != false;
+    final hasUnsupported = !supports(Capability.accountPause) ||
+        !supports(Capability.accountNote) ||
+        !supports(Capability.accountDisable);
     final color = switch (a.status) {
       'healthy' => colors.success,
       'cooling' => colors.warning,
@@ -597,13 +604,13 @@ class _AccountSheetState extends State<_AccountSheet> {
                     children: [
                       Text(a.displayName, style: theme.textTheme.titleLarge?.copyWith(fontSize: 17)),
                       const SizedBox(height: 3),
-                      Text(a.uid, style: theme.textTheme.labelSmall),
+                      Text(id, style: theme.textTheme.labelSmall),
                     ],
                   ),
                 ),
                 IconButton(
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: a.uid));
+                    Clipboard.setData(ClipboardData(text: id));
                     ScaffoldMessenger.of(context)
                         .showSnackBar(const SnackBar(content: Text('已复制 UID')));
                   },
@@ -724,53 +731,64 @@ class _AccountSheetState extends State<_AccountSheet> {
                   busy: _busy,
                   onTap: () => _run('checkin', '签到'),
                 ),
-                if (a.paused)
+                if (a.paused && supports(Capability.accountResume))
                   _ActionChip(
                     icon: Icons.play_arrow_rounded,
                     label: '恢复选号',
                     busy: _busy,
                     onTap: () => _run('resume', '恢复'),
                   )
-                else
+                else if (!a.paused && supports(Capability.accountPause))
                   _ActionChip(
                     icon: Icons.pause_rounded,
                     label: '暂停选号',
                     busy: _busy,
                     onTap: () => _run('pause', '暂停'),
                   ),
-                _ActionChip(
-                  icon: Icons.healing_rounded,
-                  label: '解冻',
-                  busy: _busy,
-                  onTap: () => _run('revive', '解冻'),
-                ),
+                if (supports(Capability.accountRevive))
+                  _ActionChip(
+                    icon: Icons.healing_rounded,
+                    label: '解冻',
+                    busy: _busy,
+                    onTap: () => _run('revive', '解冻'),
+                  ),
                 _ActionChip(
                   icon: Icons.monitor_heart_outlined,
                   label: '测活',
                   busy: _busy,
                   onTap: _liveness,
                 ),
-                _ActionChip(
-                  icon: Icons.edit_note_rounded,
-                  label: '编辑备注',
-                  busy: _busy,
-                  onTap: _editNote,
-                ),
-                _ActionChip(
-                  icon: Icons.low_priority_rounded,
-                  label: '优先级',
-                  busy: _busy,
-                  onTap: _editPriority,
-                ),
-                _ActionChip(
-                  icon: Icons.block_rounded,
-                  label: '禁用',
-                  danger: true,
-                  busy: _busy,
-                  onTap: () => _run('disable', '禁用'),
-                ),
+                if (supports(Capability.accountNote))
+                  _ActionChip(
+                    icon: Icons.edit_note_rounded,
+                    label: '编辑备注',
+                    busy: _busy,
+                    onTap: _editNote,
+                  ),
+                if (supports(Capability.accountPriority))
+                  _ActionChip(
+                    icon: Icons.low_priority_rounded,
+                    label: '优先级',
+                    busy: _busy,
+                    onTap: _editPriority,
+                  ),
+                if (supports(Capability.accountDisable))
+                  _ActionChip(
+                    icon: Icons.block_rounded,
+                    label: '禁用',
+                    danger: true,
+                    busy: _busy,
+                    onTap: () => _run('disable', '禁用'),
+                  ),
               ],
             ),
+            if (hasUnsupported) ...[
+              const SizedBox(height: 10),
+              Text(
+                '当前模式不支持该操作（上游未提供对应接口）',
+                style: theme.textTheme.labelSmall,
+              ),
+            ],
           ],
         ),
       ),

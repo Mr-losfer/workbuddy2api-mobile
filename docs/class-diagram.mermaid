@@ -1,0 +1,135 @@
+classDiagram
+    class SiteMode {
+        <<enumeration>>
+        panel
+        manager
+        +String value
+        +String label
+        +String webPath
+        +fromValue(String? v) SiteMode
+    }
+    class Capability {
+        <<enumeration>>
+        providers
+        packages
+        creditLog
+        capacity
+        expiry
+        accountNote
+        accountPriority
+        accountPause
+        accountResume
+        accountRevive
+        accountDisable
+        accountRemove
+        logs
+    }
+    class UnsupportedException {
+        +String capability
+        +SiteMode mode
+        +toString() String
+    }
+    class Site {
+        +String id
+        +String name
+        +String baseUrl
+        +String apiKey
+        +String mode
+        +String authType
+        +SiteMode siteMode
+        +bool isManager
+        +toJson() Map
+        +fromJson(Map) Site
+    }
+    class Account {
+        +String uid
+        +String? filename
+        +String? nickname
+        +String? note
+        +double? credits
+        +bool cooling
+        +bool disabled
+        +int inFlight
+        +List~RateLimitedModel~ rateLimitedModels
+        +fromJson(Map) Account
+    }
+    class BackendAdapter {
+        <<interface>>
+        +SiteMode mode
+        +bool supports(Capability c)
+        +overview() Future~Overview~
+        +usage(preset, from, to) Future~UsageData~
+        +requestMetrics() Future~RequestMetrics~
+        +requestLogs(limit, from, to, outcome, model) Future~List~RequestEvent~~
+        +models() Future~List~AiModel~~
+        +version() Future~Map~
+        +accountAction(uid, action) Future~void~
+        +checkinAll() Future~void~
+        +accountNote(uid, note) Future~void~
+        +accountPriority(uid, priority) Future~void~
+        +accountLiveness(uid) Future~dynamic~
+        +providers() Future~ProvidersData~
+        +providerAction(id, action, body) Future~dynamic~
+        +providerBatch(ids, action) Future~dynamic~
+        +packages() Future~PackagesData~
+        +creditLog(limit, uid, source) Future~CreditLogData~
+        +logs() Future~List~LogEntry~~
+        +testConnection() Future~Overview~
+    }
+    class PanelAdapter {
+        +ApiClient client
+        +SiteMode mode
+        +supports(Capability c) bool
+    }
+    class ManagerAdapter {
+        +ApiClient client
+        +String authType
+        +SiteMode mode
+        -Map~String,String~ _filenameByUid
+        +supports(Capability c) bool
+        -_mapOverview(accounts, summary, versions) Overview
+        -_mapAccount(Map j) Account
+        -_aggregateLocks(List~Account~) List~ModelLock~
+        -_mapUsage(summary, series, byModel, byAccount, byKey, preset) UsageData
+        -_mapRequestEvent(Map j) RequestEvent
+        -_mapLogEntry(Map j, String ch) LogEntry
+        -_rangeDays(RangePreset preset, from, to) int
+        -_filenameOf(String uid) String
+    }
+    class ApiClient {
+        +String baseUrl
+        +String apiKey
+        +String root
+        +String authType
+        +String authHeader
+        +requestGet(path, query) Future~dynamic~
+        +requestPost(path, data, receiveTimeout) Future~dynamic~
+        +detectMode(baseUrl) Future~SiteMode~$
+        +loginManager(baseUrl, username, password) Future~String~$
+    }
+    class AppState {
+        +List~Site~ sites
+        +Site? site
+        +BackendAdapter? api
+        +buildAdapter(Site s) BackendAdapter
+        +probeSite(...) Future~SiteProbeResult~
+        +refresh(silent) Future~void~
+        +syncNative() Future~void~
+        +debugInjected bool
+        +debugUsageCache Map~String,UsageData~
+    }
+    class WidgetBridge {
+        +configure(site, intervalMinutes, background, notify, notifyRate, notificationsGranted, mode, authType, token)$
+        +pushSnapshot(site, overview, today, modelId, capacityTokens, usedTokens)$
+    }
+
+    SiteMode <.. Site : mode.value
+    Site --> "1" AppState : current
+    AppState --> "0..1" BackendAdapter : api
+    BackendAdapter <|.. PanelAdapter
+    BackendAdapter <|.. ManagerAdapter
+    PanelAdapter --> ApiClient : delegate
+    ManagerAdapter --> ApiClient : requestGet/Post
+    BackendAdapter ..> UnsupportedException : throws
+    AppState --> WidgetBridge : configure/pushSnapshot
+    Site ..> Capability : gating via adapter.supports

@@ -1,9 +1,11 @@
 # WorkBuddy 面板 · Android
 
-**workbuddy2api-panel 的原生安卓客户端** —— 打开即连，随时随地看账号池、用量、请求明细；支持桌面小组件、后台刷新与异常通知。
+**WorkBuddy 面板的原生安卓客户端** —— 打开即连，随时随地看账号池、用量、请求明细；支持桌面小组件、后台刷新与异常通知。
 
-> 后端项目：[yreidev/workbuddy2api-panel](https://github.com/yreidev/workbuddy2api-panel)（AGPL-3.0）。
-> 本仓库只包含客户端，通过 `/panel/api/*` 与你的面板通信，不内置任何服务端逻辑。
+> 同时支持两套后端，按仓库名区分模式，数据反射到同一套页面：
+> - [`yreidev/workbuddy2api-panel`](https://github.com/yreidev/workbuddy2api-panel)（AGPL-3.0，`/panel/api/*`）
+> - [`ithtelab/workbuddy-manager`](https://github.com/ithtelab/workbuddy-manager)（MIT，`/api/*`）
+> 本仓库只包含客户端，直连你的面板，不内置任何服务端逻辑。
 
 ![Flutter](https://img.shields.io/badge/Flutter-3.24-02569B?logo=flutter&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-6.0%2B-3DDC84?logo=android&logoColor=white)
@@ -46,7 +48,25 @@
 | --- | --- |
 | ![积分消耗](docs/screenshots/15_usage_credit.png) | ![模型消耗积分](docs/screenshots/16_home_models.png) |
 
+| workbuddy-manager 模式 | 用量明细（含消耗积分） |
+| --- | --- |
+| ![manager 模式](docs/screenshots/18_manager_home.png) | ![用量明细](docs/screenshots/17_usage_breakdown.png) |
+
 ---
+
+## 多站点模式
+
+每个站点绑定一个「模式」，模式值即上游仓库名；添加站点时自动识别，也可手动指定。老站点（无模式字段）默认 `workbuddy2api-panel`，**零迁移**、密钥与首页布局保持不变。
+
+| 模式 | 上游仓库 | 接口根 | 鉴权 |
+| --- | --- | --- | --- |
+| `workbuddy2api-panel` | `yreidev/workbuddy2api-panel` | `/panel/api/*` | `api_key`（Bearer，可留空） |
+| `workbuddy-manager` | `ithtelab/workbuddy-manager` | `/api/*` | `wbt_...` 访问令牌，或用户名 / 密码登录换取会话 Cookie |
+
+- **自动识别**：先无鉴权请求 `/api/healthz` 命中 `service: workbuddy-manager`，否则探测 `/panel/api/overview`。
+- **反射展示**：manager 的账号、用量、请求明细、模型与积分数据通过 `ManagerAdapter` 映射到现有模型与页面，不另起一套 UI；桌面小组件与后台告警按当前模式取数并归一化快照。
+- **能力边界**：manager 未提供的平台账号、积分包 / 流水、可用量估算与部分写操作按 `supports(Capability)` 降级为明确的「当前模式不支持」提示，不产生 404 告警；运行日志页以任务日志 / 签到日志替代。
+- 详细设计见 [PRD](docs/prd-multi-mode.md) 与 [架构设计](docs/architecture-multi-mode.md)。
 
 ## 功能
 
@@ -126,7 +146,8 @@
 2. 允许「安装未知应用」后安装（Android 8.0+ 会引导授权）。
 3. 首次打开填写：
    - **面板域名**：如 `https://panel.example.com`（可带端口；`http://` 也支持）
-   - **访问密钥**：即后端 `config.json` 里的 `api_key`；未启用鉴权可留空
+   - **站点模式**：默认自动识别，也可手动选 `workbuddy2api-panel` / `workbuddy-manager`
+   - **凭据**：panel 填 `config.json` 里的 `api_key`（未启用鉴权可留空）；manager 填 `wbt_...` 访问令牌，或选「用户名 / 密码」登录换取会话 Cookie
 4. 连接成功后进入总览。
 
 > 应用不经过任何第三方服务器，所有请求直连你的面板；密钥保存在本机 KeyStore。
@@ -135,6 +156,7 @@
 
 ## 更新记录
 
+- **v1.2.0**（2026-12-27）多站点模式重构：新增 `ithtelab/workbuddy-manager` 支持（按仓库名区分模式、自动识别、双鉴权、数据反射到现有页面、后台小组件归一化、能力降级提示），老站点零迁移。详见 [update.json](update.json)。
 - **v1.1.1**（2026-12-15）补齐消耗积分：首页今日消耗积分、用量页积分消耗卡片（按区间 / 平台 / 账号 / 模型）、账号页区间消耗；修复多平台计费单位不同时消耗积分不显示的问题。详见 [update.json](update.json)。
 - **v1.1.0**（2026-12-15）跟进后端 1.16.0-beta.14：平台账号管理（含商汤小浣熊）、积分到期与流水、运行日志、账号测活 / 备注 / 优先级、模型级限额与屏蔽模型、积分统计排除禁用账号。详见 [update.json](update.json)。
 - **v1.0.0**（2026-12-09）首个正式版：总览 / 用量 / 请求 / 账号 / 多站 / 3 种桌面小组件 / 后台通知 / 应用内更新。
@@ -201,7 +223,7 @@ android/
 
 ## 致谢
 
-- 后端与 Web 面板：[**@yreidev / workbuddy2api-panel**](https://github.com/yreidev/workbuddy2api-panel)，本项目的所有数据接口都来自它。请先给原项目点一个 Star。
+- 后端与 Web 面板：[**@yreidev / workbuddy2api-panel**](https://github.com/yreidev/workbuddy2api-panel) 与 [**@ithtelab / workbuddy-manager**](https://github.com/ithtelab/workbuddy-manager)，本项目的所有数据接口都来自它们。请先给原项目点一个 Star。
 - [Flutter](https://flutter.dev) · [fl_chart](https://github.com/imaNNeo/fl_chart) · [dio](https://github.com/cfug/dio) · [webview_flutter](https://pub.dev/packages/webview_flutter)
 - 图标与字体：Material Symbols、Noto Sans CJK
 
@@ -211,4 +233,4 @@ android/
 
 ## License
 
-客户端代码 MIT；后端项目为 AGPL-3.0，二者独立分发。
+客户端代码 MIT；`workbuddy2api-panel` 为 AGPL-3.0、`workbuddy-manager` 为 MIT，各自独立分发。

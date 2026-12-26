@@ -261,6 +261,43 @@ void main() {
     expect(legacy.platformLabel, 'WorkBuddy 国内');
   });
 
+  test('多站点模式 SiteMode/Site/Account.filename 解析与零迁移缺省', () {
+    expect(SiteMode.fromValue(null), SiteMode.panel);
+    expect(SiteMode.fromValue(''), SiteMode.panel);
+    expect(SiteMode.fromValue('unknown'), SiteMode.panel);
+    expect(SiteMode.panel.value, 'workbuddy2api-panel');
+    expect(SiteMode.manager.value, 'workbuddy-manager');
+    expect(SiteMode.panel.webPath, '/panel');
+    expect(SiteMode.manager.webPath, '');
+    expect(SiteMode.panel.label, 'workbuddy2api-panel');
+
+    final legacy = Site.fromJson({'id': 'old', 'name': '老站', 'baseUrl': 'https://a.com'});
+    expect(legacy.mode, 'workbuddy2api-panel');
+    expect(legacy.authType, 'bearer');
+    expect(legacy.siteMode, SiteMode.panel);
+    expect(legacy.isManager, isFalse);
+    expect(legacy.toJson()['mode'], 'workbuddy2api-panel');
+    expect(legacy.toJson()['authType'], 'bearer');
+
+    final manager = Site.fromJson({
+      'id': 'm1',
+      'name': '管理站',
+      'baseUrl': 'https://m.com',
+      'mode': 'workbuddy-manager',
+      'authType': 'cookie',
+    });
+    expect(manager.siteMode, SiteMode.manager);
+    expect(manager.isManager, isTrue);
+    expect(manager.mode, 'workbuddy-manager');
+    expect(manager.authType, 'cookie');
+    expect(manager.toJson()['mode'], 'workbuddy-manager');
+    expect(manager.toJson()['authType'], 'cookie');
+
+    final a = Account.fromJson({'uid': 'u1', 'file': 'workbuddy-x.json'});
+    expect(a.filename, 'workbuddy-x.json');
+    expect(Account.fromJson({'uid': 'u1'}).filename, isNull);
+  });
+
   group('积分消耗解析', () {
     test('多平台 credit_by_unit 不强行相加', () {
       final t = UsageTotals.fromJson({

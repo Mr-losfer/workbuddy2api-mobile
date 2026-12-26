@@ -16,6 +16,9 @@ class WidgetBridge {
     required bool notify,
     required int notifyRate,
     required bool notificationsGranted,
+    String? mode,
+    String? authType,
+    String? token,
   }) async {
     if (site == null) return;
     try {
@@ -28,6 +31,9 @@ class WidgetBridge {
         'notify': notify,
         'rate': notifyRate,
         'notificationsGranted': notificationsGranted,
+        'mode': mode ?? SiteMode.panel.value,
+        'authType': authType ?? 'bearer',
+        'token': token ?? '',
       });
     } on PlatformException catch (_) {}
     on MissingPluginException catch (_) {}

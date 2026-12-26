@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wb_panel/core/manager_adapter.dart';
 import 'package:wb_panel/core/models.dart';
 import 'package:wb_panel/services/update_service.dart';
 import 'package:wb_panel/state/app_state.dart';
@@ -41,8 +42,15 @@ Future<void> _loadFonts() async {
   if (File(icons).existsSync()) await load('MaterialIcons', icons);
 }
 
-AppState _seed() {
-  final state = AppState();
+/// manager 截图专用：屏蔽 ShellPage 内 RequestsPage 初始化触发的真实网络请求，
+/// 其余展示数据仍完全来自 _seed() 注入，保证截图确定性。
+class _NoNetworkAppState extends AppState {
+  @override
+  Future<void> loadRequests({int? limit}) async {}
+}
+
+AppState _seed({AppState Function() create = AppState.new}) {
+  final state = create();
   final site = Site(id: 'demo', name: '主力站点', baseUrl: 'https://panel.example.com', apiKey: 'sk-demo');
   state.sites = [site];
   state.site = site;
@@ -295,5 +303,66 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
       },
     );
+  });
+
+  testWidgets('18 manager home', (tester) async {
+    final state = _seed(create: _NoNetworkAppState.new);
+    state.site = Site(
+      id: 'mgr',
+      name: 'Manager 站点',
+      baseUrl: 'https://mgr.example.com',
+      apiKey: 'wbt_demo',
+      mode: 'workbuddy-manager',
+      authType: 'bearer',
+    );
+    state.sites = [state.site!];
+    state.api = ManagerAdapter(
+      baseUrl: state.site!.baseUrl,
+      credential: state.site!.apiKey,
+      authType: 'bearer',
+    );
+    // manager 只有单一积分单位 workbuddy:credits，覆盖 panel 注入的多平台积分条。
+    const singleUnit = CreditUsage(
+      key: 'workbuddy:credits',
+      unit: 'workbuddy:credits',
+      credits: 523.4,
+      requests: 3610,
+      creditSamples: 3610,
+      creditTokens: 128400000,
+      creditsPer1m: 4075.4,
+    );
+    UsageData managerUsage(UsageData src) => UsageData(
+          totals: UsageTotals(
+            requests: src.totals.requests,
+            errors: src.totals.errors,
+            promptTokens: src.totals.promptTokens,
+            completionTokens: src.totals.completionTokens,
+            totalTokens: src.totals.totalTokens,
+            credits: src.totals.credits,
+            creditSamples: src.totals.creditSamples,
+            creditsPer1m: src.totals.creditsPer1m,
+            creditUnits: const [singleUnit],
+            cacheHitTokens: src.totals.cacheHitTokens,
+            cacheMissTokens: src.totals.cacheMissTokens,
+            avgLatencyMs: src.totals.avgLatencyMs,
+            avgTokensPerSecond: src.totals.avgTokensPerSecond,
+          ),
+          byModel: src.byModel,
+          byAccount: src.byAccount,
+          byKey: src.byKey,
+          series: src.series,
+          buckets: src.buckets,
+          generated: src.generated,
+          since: src.since,
+          windowFrom: src.windowFrom,
+          windowTo: src.windowTo,
+        );
+    final today = managerUsage(mockToday());
+    final week = managerUsage(mockWeek());
+    state.todayUsage = today;
+    state.weekUsage = week;
+    state.debugUsageCache[RangePresetStrings.today] = today;
+    state.debugUsageCache[RangePresetStrings.d7] = week;
+    await _shoot(tester, _frame(state, const ShellPage(autoCheck: false)), '18_manager_home');
   });
 }

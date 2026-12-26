@@ -1,17 +1,34 @@
 import 'package:flutter/material.dart';
 
+import '../core/adapter.dart';
 import '../core/api.dart';
+import '../core/manager_adapter.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../services/widget_bridge.dart';
 import 'capacity.dart';
+
+/// 站点探测结果：识别出的模式、连通概览与最终凭据。
+class SiteProbeResult {
+  final SiteMode mode;
+  final Overview overview;
+  final String credential;
+  final String authType;
+
+  const SiteProbeResult({
+    required this.mode,
+    required this.overview,
+    required this.credential,
+    required this.authType,
+  });
+}
 
 /// 全局应用状态：站点、数据缓存、首页布局与偏好。
 class AppState extends ChangeNotifier {
   // ---- 站点 ----
   List<Site> sites = [];
   Site? site;
-  ApiClient? api;
+  BackendAdapter? api;
 
   // ---- 数据 ----
   Overview overview = Overview.empty;
@@ -103,7 +120,7 @@ class AppState extends ChangeNotifier {
         (s) => s.id == currentId,
         orElse: () => sites.first,
       );
-      api = ApiClient(baseUrl: site!.baseUrl, apiKey: site!.apiKey);
+      api = buildAdapter(site!);
     }
     booted = true;
     notifyListeners();
@@ -116,10 +133,60 @@ class AppState extends ChangeNotifier {
 
   // ---------- 站点管理 ----------
 
-  Future<Overview> testSite(String baseUrl, String key) async {
-    final client = ApiClient(baseUrl: baseUrl, apiKey: key);
-    return client.testConnection();
+  /// 按站点模式构造适配器，4 处构建点统一入口。
+  BackendAdapter buildAdapter(Site s) => s.isManager
+      ? ManagerAdapter(baseUrl: s.baseUrl, credential: s.apiKey, authType: s.authType)
+      : PanelAdapter(ApiClient(baseUrl: s.baseUrl, apiKey: s.apiKey));
+
+  /// 自动识别模式 → 必要时用户名密码换取 Cookie → 连通性校验。
+  Future<SiteProbeResult> probeSite({
+    required String baseUrl,
+    String? manualMode,
+    required String credential,
+    required String authType,
+    String username = '',
+    String password = '',
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final mode = manualMode != null && manualMode.isNotEmpty
+        ? SiteMode.fromValue(manualMode)
+        : await ApiClient.detectMode(normalized);
+    var resolvedAuthType = authType;
+    var resolvedCredential = credential.trim();
+    if (mode == SiteMode.manager) {
+      if (resolvedAuthType == 'cookie' && resolvedCredential.isEmpty) {
+        resolvedCredential = await ApiClient.loginManager(
+          normalized,
+          username,
+          password,
+        );
+      }
+      if (resolvedCredential.isEmpty) {
+        throw AuthException('请填写访问令牌或用户名密码');
+      }
+    } else {
+      resolvedAuthType = 'bearer';
+    }
+    final candidate = Site(
+      id: '__probe__',
+      name: '',
+      baseUrl: normalized,
+      apiKey: resolvedCredential,
+      mode: mode.value,
+      authType: resolvedAuthType,
+    );
+    final overview = await buildAdapter(candidate).testConnection();
+    return SiteProbeResult(
+      mode: mode,
+      overview: overview,
+      credential: resolvedCredential,
+      authType: resolvedAuthType,
+    );
   }
+
+  /// 兼容旧调用：固定按 panel 模式校验。
+  Future<Overview> testSite(String baseUrl, String key) =>
+      PanelAdapter(ApiClient(baseUrl: baseUrl, apiKey: key)).testConnection();
 
   Future<void> addSite(Site newSite, {bool makeCurrent = true}) async {
     sites.add(newSite);
@@ -138,7 +205,7 @@ class AppState extends ChangeNotifier {
     await Store.saveSites(sites);
     if (site?.id == updated.id) {
       site = updated;
-      api = ApiClient(baseUrl: updated.baseUrl, apiKey: updated.apiKey);
+      api = buildAdapter(updated);
       await refresh();
       await syncNative();
     }
@@ -150,7 +217,7 @@ class AppState extends ChangeNotifier {
     await Store.saveSites(sites);
     if (site?.id == id) {
       site = sites.isEmpty ? null : sites.first;
-      api = site == null ? null : ApiClient(baseUrl: site!.baseUrl, apiKey: site!.apiKey);
+      api = site == null ? null : buildAdapter(site!);
       await Store.setCurrentSite(site?.id ?? '');
       _resetData();
       if (site != null) await refresh();
@@ -162,7 +229,7 @@ class AppState extends ChangeNotifier {
     final target = sites.where((s) => s.id == id).firstOrNull;
     if (target == null) return;
     site = target;
-    api = ApiClient(baseUrl: target.baseUrl, apiKey: target.apiKey);
+    api = buildAdapter(target);
     await Store.setCurrentSite(id);
     _resetData();
     notifyListeners();
@@ -222,7 +289,9 @@ class AppState extends ChangeNotifier {
       }
     } on AuthException {
       authFailed = true;
-      error = '密钥无效，请重新配置';
+      error = (site?.isManager == true && site?.authType == 'cookie')
+          ? '会话过期，请重新登录'
+          : '密钥无效，请重新配置';
     } on ApiException catch (e) {
       error = e.message;
     } catch (e) {
@@ -531,6 +600,9 @@ class AppState extends ChangeNotifier {
       notify: notifyEnabled,
       notifyRate: notifyRate,
       notificationsGranted: notificationsGranted,
+      mode: s.mode,
+      authType: s.authType,
+      token: s.apiKey,
     );
     if (updatedAt != null) {
       final cap = capacity;

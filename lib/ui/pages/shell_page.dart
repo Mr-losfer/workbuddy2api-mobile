@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/models.dart';
 import '../../state/app_state.dart';
 import '../shell_scope.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/unsupported_panel.dart';
 import 'accounts_page.dart';
 import 'home_page.dart';
 import 'onboarding_page.dart';
@@ -56,6 +58,8 @@ class _ShellPageState extends State<ShellPage> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final site = state.site;
+    final showMode = site?.isManager == true ||
+        state.sites.map((s) => s.mode).toSet().length > 1;
 
     return PopScope(
       canPop: _index == 0,
@@ -77,7 +81,11 @@ class _ShellPageState extends State<ShellPage> {
             child: Text(_titles[_index], key: ValueKey(_index)),
           ),
           actions: [
-            _SitePill(name: site?.name ?? '未连接', onTap: () => _showSites(context)),
+            _SitePill(
+              name: site?.name ?? '未连接',
+              mode: showMode ? site?.siteMode : null,
+              onTap: () => _showSites(context),
+            ),
             const SizedBox(width: 2),
             IconButton(
               tooltip: '打开网页版',
@@ -85,7 +93,7 @@ class _ShellPageState extends State<ShellPage> {
                   ? null
                   : () => Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => WebPage(
-                          url: '${site.baseUrl}/panel',
+                          url: '${site.baseUrl}${site.siteMode.webPath}',
                           title: site.name,
                         ),
                       )),
@@ -101,6 +109,8 @@ class _ShellPageState extends State<ShellPage> {
             children: [
               if (state.authFailed)
                 _AuthBanner(
+                  managerCookie: state.site?.isManager == true &&
+                      state.site?.authType == 'cookie',
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => SiteFormPage(existing: state.site)),
                   ),
@@ -158,10 +168,11 @@ class _ShellPageState extends State<ShellPage> {
 }
 
 class _SitePill extends StatelessWidget {
-  const _SitePill({required this.name, required this.onTap});
+  const _SitePill({required this.name, required this.onTap, this.mode});
 
   final String name;
   final VoidCallback onTap;
+  final SiteMode? mode;
 
   @override
   Widget build(BuildContext context) {
@@ -190,6 +201,10 @@ class _SitePill extends StatelessWidget {
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
               ),
             ),
+            if (mode != null) ...[
+              const SizedBox(width: 5),
+              ModeBadge(mode: mode!),
+            ],
             const Icon(Icons.expand_more_rounded, size: 15),
           ],
         ),
@@ -205,6 +220,7 @@ class _SiteSwitcherSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final theme = Theme.of(context);
+    final showMode = state.sites.map((s) => s.mode).toSet().length > 1;
     return SheetBody(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       child: Column(
@@ -274,8 +290,18 @@ class _SiteSwitcherSheet extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(site.name,
-                                style: theme.textTheme.titleMedium?.copyWith(fontSize: 14)),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(site.name,
+                                      style: theme.textTheme.titleMedium?.copyWith(fontSize: 14)),
+                                ),
+                                if (showMode || site.isManager) ...[
+                                  const SizedBox(width: 6),
+                                  ModeBadge(mode: site.siteMode),
+                                ],
+                              ],
+                            ),
                             const SizedBox(height: 2),
                             Text(site.host, style: theme.textTheme.labelSmall),
                           ],
@@ -305,8 +331,9 @@ class _SiteSwitcherSheet extends StatelessWidget {
 }
 
 class _AuthBanner extends StatelessWidget {
-  const _AuthBanner({required this.onTap});
+  const _AuthBanner({required this.onTap, this.managerCookie = false});
   final VoidCallback onTap;
+  final bool managerCookie;
 
   @override
   Widget build(BuildContext context) {
@@ -322,7 +349,8 @@ class _AuthBanner extends StatelessWidget {
               Icon(Icons.lock_outline_rounded, size: 15, color: colors.danger),
               const SizedBox(width: 8),
               Expanded(
-                child: Text('密钥失效，数据可能不是最新的',
+                child: Text(
+                    managerCookie ? '会话已过期，请重新登录' : '密钥失效，数据可能不是最新的',
                     style: TextStyle(fontSize: 12, color: colors.danger)),
               ),
               Text('去更新', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: colors.danger)),

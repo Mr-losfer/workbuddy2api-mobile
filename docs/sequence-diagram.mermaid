@@ -1,0 +1,59 @@
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant F as SiteFormPage
+    participant S as AppState
+    participant A as ApiClient
+    participant P as PanelAdapter
+    participant M as ManagerAdapter
+    participant W as WidgetBridge
+    participant K as WbWidgets.kt
+
+    Note over U,K: 1) 新增站点（自动识别 + 双鉴权）
+    U->>F: 输入域名 + 模式(自动/手动) + 凭据
+    F->>S: probeSite(baseUrl, manualMode, credential, authType, user, pwd)
+    alt manualMode == null
+        S->>A: detectMode(baseUrl)
+        A->>A: GET /api/healthz (无鉴权, service=="workbuddy-manager")
+        A->>A: GET /panel/api/overview (回退探测)
+        A-->>S: SiteMode
+    end
+    opt mode == manager 且 authType == cookie
+        S->>A: loginManager(baseUrl, username, password)
+        A->>A: POST /api/login → 解析 Set-Cookie 的 wb_session
+        A-->>S: "wb_session=..." (写入 Site.apiKey)
+    end
+    S->>M: buildAdapter(Site) → ManagerAdapter(root='/api', authType, credential)
+    S->>M: testConnection() → GET /api/stats/summary
+    M-->>S: Overview (连通结果)
+    S->>S: addSite / Store.saveSites (mode/authType 入 sites_json，凭据入 KeyStore)
+    S->>W: syncNative() → configure(mode, authType, token)
+    W->>K: MethodChannel configure
+
+    Note over U,K: 2) 刷新数据（统一入口，无模式分叉）
+    U->>S: refresh() / 下拉刷新
+    par 并发 4 项
+        S->>M: overview()
+        M->>A: requestGet('accounts' / 'stats/summary' / 'system/versions')
+        M-->>S: Overview (归一化 + modelLocks)
+    and
+        S->>M: usage(preset: today / d7)
+        M->>A: requestGet(stats/summary, hourly|daily, by-model, by-account, by-key)
+        M-->>S: UsageData
+    and
+        S->>M: requestMetrics()
+        M->>A: requestGet('stats/summary' + 'logs?page=1&size=200')
+        M-->>S: RequestMetrics
+    and
+        S->>M: models()
+        M->>A: requestGet('models')
+        M-->>S: List~AiModel~
+    end
+    S->>S: 更新缓存 / updatedAt / capacity
+    S->>W: pushSnapshot(结构不变)
+    W->>K: MethodChannel pushSnapshot
+
+    Note over U,K: 3) 后台小组件刷新
+    K->>K: WbWorker.doWork() 按 WbPrefs.mode 分支
+    K->>K: manager: GET /api/stats/summary + /api/accounts + /api/stats/daily?days=1
+    K->>K: 归一化为同一 snapshot JSON → updateAll / maybeNotify

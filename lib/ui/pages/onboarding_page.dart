@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -27,16 +29,64 @@ class _SiteFormPageState extends State<SiteFormPage> {
   late final TextEditingController _key =
       TextEditingController(text: widget.existing?.apiKey ?? '');
 
+  final TextEditingController _user = TextEditingController();
+  final TextEditingController _pwd = TextEditingController();
+
   bool _obscure = true;
+  bool _obscurePwd = true;
   bool _busy = false;
   String? _error;
   Overview? _probe;
+  String _manualMode = 'auto';
+  SiteMode? _detectedMode;
+  bool _managerTokenAuth = true;
+  Timer? _detectTimer;
+
+  bool get _showMode => _url.text.trim().isNotEmpty;
+
+  bool get _managerAuth =>
+      _showMode &&
+      (_manualMode == SiteMode.manager.value ||
+          (_manualMode == 'auto' && _detectedMode == SiteMode.manager));
+
+  /// 域名输入防抖自动探测：仅自动模式且域名看似合法时触发，静默失败。
+  void _scheduleAutoDetect() {
+    _detectTimer?.cancel();
+    _detectTimer = null;
+    final url = _url.text.trim();
+    final looksLikeDomain = url.startsWith('http://') ||
+        url.startsWith('https://') ||
+        url.contains('.');
+    if (_manualMode != 'auto' || !looksLikeDomain) {
+      if (_detectedMode != null) setState(() => _detectedMode = null);
+      return;
+    }
+    _detectTimer = Timer(const Duration(milliseconds: 500), () async {
+      if (!mounted) return;
+      final current = _url.text.trim();
+      if (current != url || _manualMode != 'auto') return;
+      try {
+        final mode = await ApiClient.detectMode(current);
+        if (!mounted) return;
+        if (_url.text.trim() != current || _manualMode != 'auto') return;
+        if (_detectedMode != mode) setState(() => _detectedMode = mode);
+      } catch (_) {
+        if (!mounted) return;
+        if (_url.text.trim() == current && _detectedMode != null) {
+          setState(() => _detectedMode = null);
+        }
+      }
+    });
+  }
 
   @override
   void dispose() {
+    _detectTimer?.cancel();
     _name.dispose();
     _url.dispose();
     _key.dispose();
+    _user.dispose();
+    _pwd.dispose();
     super.dispose();
   }
 
@@ -47,15 +97,38 @@ class _SiteFormPageState extends State<SiteFormPage> {
       return;
     }
     FocusScope.of(context).unfocus();
+    _detectTimer?.cancel();
+    _detectTimer = null;
+    // 探测尚未完成时提前识别，保证鉴权区与提交参数一致。
+    if (_manualMode == 'auto' && _detectedMode == null) {
+      try {
+        final mode = await ApiClient.detectMode(url);
+        if (!mounted) return;
+        setState(() => _detectedMode = mode);
+      } catch (_) {
+        // 交由 probeSite 做最终识别与报错
+      }
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     final state = context.read<AppState>();
     try {
-      final overview = await state.testSite(url, _key.text);
+      final isCookie = _managerAuth && !_managerTokenAuth;
+      final result = await state.probeSite(
+        baseUrl: url,
+        manualMode: _manualMode == 'auto' ? _detectedMode?.value : _manualMode,
+        credential: _managerAuth && !isCookie ? _key.text.trim() : '',
+        authType: isCookie ? 'cookie' : 'bearer',
+        username: _user.text.trim(),
+        password: _pwd.text,
+      );
       if (!mounted) return;
-      setState(() => _probe = overview);
+      setState(() {
+        _probe = result.overview;
+        _detectedMode = result.mode;
+      });
 
       final name = _name.text.trim().isEmpty
           ? (Uri.tryParse(normalizeBaseUrl(url))?.host ?? '站点')
@@ -64,12 +137,14 @@ class _SiteFormPageState extends State<SiteFormPage> {
         id: DateTime.now().microsecondsSinceEpoch.toString(),
         name: name,
         baseUrl: normalizeBaseUrl(url),
-        apiKey: _key.text.trim(),
+        apiKey: result.credential,
       );
       site
         ..name = name
         ..baseUrl = normalizeBaseUrl(url)
-        ..apiKey = _key.text.trim();
+        ..apiKey = result.credential
+        ..mode = result.mode.value
+        ..authType = result.authType;
 
       if (widget.existing == null) {
         await state.addSite(site);
@@ -81,7 +156,11 @@ class _SiteFormPageState extends State<SiteFormPage> {
         Navigator.of(context).pop();
       }
     } on AuthException {
-      setState(() => _error = '密钥不正确，请检查面板的 api_key');
+      setState(() => _error = _managerAuth
+          ? (_managerTokenAuth
+              ? '访问令牌无效，请检查 wbt_ Token'
+              : '用户名或密码错误，请重试')
+          : '密钥不正确，请检查面板的 api_key');
     } on ApiException catch (e) {
       setState(() => _error = e.message);
     } catch (e) {
@@ -138,25 +217,123 @@ class _SiteFormPageState extends State<SiteFormPage> {
             hintText: 'panel.example.com',
             prefixIcon: Icon(Icons.link_rounded, size: 20),
           ),
+          onChanged: (_) {
+            setState(() {});
+            _scheduleAutoDetect();
+          },
         ),
-        const SizedBox(height: 18),
-        _label('访问密钥', '即面板配置里的 api_key'),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _key,
-          obscureText: _obscure,
-          autocorrect: false,
-          enableSuggestions: false,
-          decoration: InputDecoration(
-            hintText: '未开启鉴权可留空',
-            prefixIcon: const Icon(Icons.key_rounded, size: 20),
-            suffixIcon: IconButton(
-              onPressed: () => setState(() => _obscure = !_obscure),
-              icon: Icon(_obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 19),
+        if (_showMode) ...[
+          const SizedBox(height: 18),
+          _label('站点模式', '默认自动识别，也可手动指定'),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            value: _manualMode,
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.layers_outlined, size: 20),
             ),
+            items: const [
+              DropdownMenuItem(value: 'auto', child: Text('自动识别')),
+              DropdownMenuItem(
+                  value: 'workbuddy2api-panel', child: Text('workbuddy2api-panel')),
+              DropdownMenuItem(
+                  value: 'workbuddy-manager', child: Text('workbuddy-manager')),
+            ],
+            onChanged: (v) {
+              setState(() {
+                _manualMode = v ?? 'auto';
+                _detectedMode = null;
+                _error = null;
+                _probe = null;
+              });
+              _scheduleAutoDetect();
+            },
           ),
-          onSubmitted: (_) => _submit(),
-        ),
+        ],
+        const SizedBox(height: 18),
+        if (_managerAuth) ...[
+          _label('鉴权方式', 'manager 的 /api/* 接口不允许空凭据'),
+          const SizedBox(height: 8),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('访问令牌')),
+              ButtonSegment(value: false, label: Text('用户名 / 密码')),
+            ],
+            selected: {_managerTokenAuth},
+            onSelectionChanged: (s) => setState(() {
+              _managerTokenAuth = s.first;
+              _error = null;
+            }),
+          ),
+          const SizedBox(height: 14),
+          if (_managerTokenAuth) ...[
+            _label('访问令牌（推荐）', '在 manager「设置 → 访问令牌」生成 wbt_ Token'),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _key,
+              obscureText: _obscure,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                hintText: 'wbt_...',
+                prefixIcon: const Icon(Icons.key_rounded, size: 20),
+                suffixIcon: IconButton(
+                  onPressed: () => setState(() => _obscure = !_obscure),
+                  icon: Icon(_obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 19),
+                ),
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+          ] else ...[
+            _label('用户名', '登录换取会话 Cookie，不落盘密码'),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _user,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                hintText: 'manager 用户名',
+                prefixIcon: Icon(Icons.person_outline_rounded, size: 20),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _label('密码', '仅用于换取 wb_session 会话'),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _pwd,
+              obscureText: _obscurePwd,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                hintText: '输入密码',
+                prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                suffixIcon: IconButton(
+                  onPressed: () => setState(() => _obscurePwd = !_obscurePwd),
+                  icon: Icon(_obscurePwd ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 19),
+                ),
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+          ],
+        ] else ...[
+          _label('访问密钥', '即面板配置里的 api_key'),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _key,
+            obscureText: _obscure,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: InputDecoration(
+              hintText: '未开启鉴权可留空',
+              prefixIcon: const Icon(Icons.key_rounded, size: 20),
+              suffixIcon: IconButton(
+                onPressed: () => setState(() => _obscure = !_obscure),
+                icon: Icon(_obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 19),
+              ),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
         AnimatedSize(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
@@ -192,7 +369,8 @@ class _SiteFormPageState extends State<SiteFormPage> {
               Icon(Icons.check_circle_rounded, size: 16, color: context.colors.success),
               const SizedBox(width: 6),
               Text(
-                '已连接 · v${_probe!.version} · ${_probe!.total} 个账号',
+                '已连接${_detectedMode == SiteMode.manager ? ' · ${_detectedMode!.value}' : ''}'
+                    ' · v${_probe!.version} · ${_probe!.total} 个账号',
                 style: theme.textTheme.bodySmall?.copyWith(color: context.colors.success),
               ),
             ],
@@ -331,6 +509,16 @@ class _AuthRepair extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isManager = site?.isManager == true;
+    final isCookie = isManager && site?.authType == 'cookie';
+    final title = isCookie
+        ? '会话已过期'
+        : (isManager ? '访问令牌已失效' : '密钥已失效');
+    final description = isCookie
+        ? '站点 ${site?.name ?? ''} 的登录会话已过期，请重新输入用户名密码登录。'
+        : (isManager
+            ? '站点 ${site?.name ?? ''} 拒绝了当前访问令牌，请更新 wbt_ Token 后继续。'
+            : '站点 ${site?.name ?? ''} 拒绝了当前密钥，可能已在面板中修改了 api_key。更新密钥后即可继续。');
     return Scaffold(
       appBar: AppBar(title: const Text('重新验证')),
       body: Padding(
@@ -346,14 +534,11 @@ class _AuthRepair extends StatelessWidget {
                     children: [
                       Icon(Icons.lock_person_outlined, color: context.colors.warning),
                       const SizedBox(width: 8),
-                      Text('密钥已失效', style: theme.textTheme.titleMedium),
+                      Text(title, style: theme.textTheme.titleMedium),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    '站点 ${site?.name ?? ''} 拒绝了当前密钥，可能已在面板中修改了 api_key。更新密钥后即可继续。',
-                    style: theme.textTheme.bodySmall,
-                  ),
+                  Text(description, style: theme.textTheme.bodySmall),
                 ],
               ),
             ),
@@ -363,7 +548,7 @@ class _AuthRepair extends StatelessWidget {
                 MaterialPageRoute(builder: (_) => SiteFormPage(existing: site)),
               ),
               icon: const Icon(Icons.edit_outlined, size: 18),
-              label: const Text('更新密钥'),
+              label: Text(isCookie ? '重新登录' : '更新密钥'),
             ),
           ],
         ),

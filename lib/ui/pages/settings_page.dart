@@ -52,6 +52,14 @@ class _SettingsPageState extends State<SettingsPage> {
             onTap: () => Navigator.of(context)
                 .push(MaterialPageRoute(builder: (_) => const SitesPage())),
           ),
+          if (site?.isManager == true)
+            _SettingRow(
+              icon: Icons.layers_outlined,
+              title: '当前模式',
+              subtitle: '${site!.siteMode.label} · 点击切换站点或模式',
+              onTap: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const SitesPage())),
+            ),
           _SettingRow(
             icon: Icons.public_rounded,
             title: '网页版面板',
@@ -59,15 +67,20 @@ class _SettingsPageState extends State<SettingsPage> {
             onTap: site == null
                 ? null
                 : () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => WebPage(url: '${site.baseUrl}/panel', title: site.name),
+                      builder: (_) => WebPage(
+                        url: '${site.baseUrl}${site.siteMode.webPath}',
+                        title: site.name,
+                      ),
                     )),
           ),
           _SettingRow(
             icon: Icons.info_outline_rounded,
             title: '服务端版本',
             subtitle: state.overview.version.isEmpty
-                ? '连接后显示面板版本'
-                : 'workbuddy2api-panel v${state.overview.version} · 已运行 ${Fmt.uptime(state.overview.uptimeSec)}',
+                ? (site?.isManager == true ? '连接后显示服务版本' : '连接后显示面板版本')
+                : (site?.isManager == true
+                    ? 'workbuddy-manager v${state.overview.version}'
+                    : 'workbuddy2api-panel v${state.overview.version} · 已运行 ${Fmt.uptime(state.overview.uptimeSec)}'),
           ),
         ]),
         const SizedBox(height: 18),

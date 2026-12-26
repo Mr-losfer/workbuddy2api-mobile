@@ -9,7 +9,7 @@ import '../widgets/common.dart';
 
 enum _LogLevel { all, warn, error }
 
-enum _LogChannel { all, task, sys }
+enum _LogChannel { all, task, sys, checkin }
 
 String _levelOf(String text) {
   if (RegExp(r'error|失败|错误', caseSensitive: false).hasMatch(text)) return 'error';
@@ -62,12 +62,13 @@ class _LogsPageState extends State<LogsPage> {
     }
   }
 
-  List<LogEntry> _filtered() {
+  List<LogEntry> _filtered(_LogChannel channel) {
     final kw = _search.text.trim().toLowerCase();
     final out = <LogEntry>[];
     for (final e in _entries.reversed) {
-      if (_ch == _LogChannel.task && e.ch != 'task') continue;
-      if (_ch == _LogChannel.sys && e.ch != 'sys') continue;
+      if (channel == _LogChannel.task && e.ch != 'task') continue;
+      if (channel == _LogChannel.sys && e.ch != 'sys') continue;
+      if (channel == _LogChannel.checkin && e.ch != 'checkin') continue;
       if (_level != _LogLevel.all) {
         final lv = _levelOf(e.text);
         if (_level == _LogLevel.error && lv != 'error') continue;
@@ -82,7 +83,14 @@ class _LogsPageState extends State<LogsPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final list = _filtered();
+    final state = context.watch<AppState>();
+    final managerChannels = state.api?.mode == SiteMode.manager;
+    final channels = managerChannels
+        ? const [_LogChannel.all, _LogChannel.task, _LogChannel.checkin]
+        : const [_LogChannel.all, _LogChannel.task, _LogChannel.sys];
+    final effectiveChannel =
+        managerChannels && _ch == _LogChannel.sys ? _LogChannel.checkin : _ch;
+    final list = _filtered(effectiveChannel);
     final errorCount = _entries.where((e) => _levelOf(e.text) == 'error').length;
 
     return Scaffold(
@@ -119,12 +127,13 @@ class _LogsPageState extends State<LogsPage> {
             children: [
               Expanded(
                 child: FilterChips<_LogChannel>(
-                  values: _LogChannel.values,
-                  selected: _ch,
+                  values: channels,
+                  selected: effectiveChannel,
                   labelOf: (v) => switch (v) {
                     _LogChannel.all => '全部',
                     _LogChannel.task => '任务',
                     _LogChannel.sys => '系统',
+                    _LogChannel.checkin => '签到',
                   },
                   onSelect: (v) => setState(() => _ch = v),
                   padding: const EdgeInsets.only(left: 16, right: 8),
@@ -280,7 +289,7 @@ class _LogTile extends StatelessWidget {
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: Text(
-                        isTask ? '任务' : '系统',
+                        entry.ch == 'checkin' ? '签到' : (isTask ? '任务' : '系统'),
                         style: TextStyle(
                           fontSize: 9.5,
                           fontWeight: FontWeight.w700,

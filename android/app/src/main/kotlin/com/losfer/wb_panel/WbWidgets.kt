@@ -48,7 +48,10 @@ object WbPrefs {
         interval: Int,
         background: Boolean,
         notify: Boolean,
-        rate: Int
+        rate: Int,
+        mode: String = "workbuddy2api-panel",
+        authType: String = "bearer",
+        token: String = ""
     ) {
         cfg(context).edit()
             .putString("url", url.trimEnd('/'))
@@ -58,6 +61,9 @@ object WbPrefs {
             .putBoolean("background", background)
             .putBoolean("notify", notify)
             .putInt("rate", rate)
+            .putString("mode", mode)
+            .putString("authType", authType)
+            .putString("token", token)
             .apply()
     }
 
@@ -68,6 +74,9 @@ object WbPrefs {
     fun background(context: Context): Boolean = cfg(context).getBoolean("background", true)
     fun notifyEnabled(context: Context): Boolean = cfg(context).getBoolean("notify", true)
     fun rate(context: Context): Int = cfg(context).getInt("rate", 80)
+    fun mode(context: Context): String = cfg(context).getString("mode", "workbuddy2api-panel") ?: "workbuddy2api-panel"
+    fun authType(context: Context): String = cfg(context).getString("authType", "bearer") ?: "bearer"
+    fun token(context: Context): String = cfg(context).getString("token", "") ?: ""
 
     fun saveSnapshot(context: Context, json: JSONObject) {
         data(context).edit().putString("snapshot", json.toString()).apply()
@@ -213,6 +222,7 @@ object WbWidgetUpdater {
         val used = snap?.optDouble("used", 0.0) ?: 0.0
         val model = snap?.optString("model", "") ?: ""
         val pct = if (capacity > 0) (used / capacity * 100).coerceIn(0.0, 100.0) else 0.0
+        val isManager = WbPrefs.mode(context) == "workbuddy-manager"
 
         views.setTextViewText(R.id.widget_site, if (model.isEmpty()) "模型可用量" else model)
         views.setTextViewText(R.id.widget_updated, "更新 " + WbFormat.time(snap?.optString("updated_at")))
@@ -223,7 +233,9 @@ object WbWidgetUpdater {
         views.setTextViewText(R.id.widget_total, "token 预计")
         views.setTextViewText(
             R.id.widget_sub,
-            if (capacity > 0) {
+            if (isManager && capacity <= 0) {
+                "该模式不支持可用量估算"
+            } else if (capacity > 0) {
                 String.format(Locale.CHINA, "今日已用 %.2f%%", pct)
             } else {
                 "等待真实请求样本"
@@ -275,24 +287,106 @@ class WbWorker(context: Context, params: WorkerParameters) : Worker(context, par
         if (base.isBlank()) return Result.success()
 
         return try {
-            val key = WbPrefs.key(context)
-            val overview = httpGet("$base/panel/api/overview", key)
-            val midnight = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }.timeInMillis / 1000
-            val usage = httpGet("$base/panel/api/usage?from=$midnight", key)
-
             val previous = WbPrefs.snapshot(context)
-            val snapshot = buildSnapshot(context, overview, usage, previous)
+            val snapshot = if (WbPrefs.mode(context) == "workbuddy-manager") {
+                val authType = WbPrefs.authType(context)
+                val token = WbPrefs.token(context).ifEmpty { WbPrefs.key(context) }
+                val summary = httpGet("$base/api/stats/summary", authType, token)
+                val accounts = httpGet("$base/api/accounts", authType, token)
+                val daily = httpGetArray("$base/api/stats/daily?days=1", authType, token)
+                val versions = try {
+                    httpGet("$base/api/system/versions", authType, token)
+                } catch (_: Exception) {
+                    JSONObject()
+                }
+                buildManagerSnapshot(context, summary, accounts, daily, versions)
+            } else {
+                val key = WbPrefs.key(context)
+                val overview = httpGet("$base/panel/api/overview", "bearer", key)
+                val midnight = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis / 1000
+                val usage = httpGet("$base/panel/api/usage?from=$midnight", "bearer", key)
+                buildSnapshot(context, overview, usage, previous)
+            }
             WbPrefs.saveSnapshot(context, snapshot)
             WbWidgetUpdater.updateAll(context)
             maybeNotify(context, snapshot)
             Result.success()
         } catch (e: Exception) {
             Result.success()
+        }
+    }
+
+    /** manager 分支：按状态映射并归一化为与 buildSnapshot 完全一致的快照键集。 */
+    private fun buildManagerSnapshot(
+        context: Context,
+        summary: JSONObject,
+        accounts: JSONObject,
+        daily: JSONArray,
+        versions: JSONObject
+    ): JSONObject {
+        val list = accounts.optJSONArray("accounts") ?: JSONArray()
+        val series = daily
+        var healthy = 0
+        var cooling = 0
+        var disabled = 0
+        var paused = 0
+        var inFlight = 0
+        for (i in 0 until list.length()) {
+            val a = list.optJSONObject(i) ?: continue
+            val isDisabled = a.optBoolean("disabled", false) ||
+                a.optBoolean("manual_disabled", false) ||
+                a.optBoolean("disabled_by_panel", false)
+            if (isDisabled) {
+                disabled++
+            } else if (a.optBoolean("paused", false)) {
+                paused++
+            } else if (a.optBoolean("cooling", false)) {
+                cooling++
+            } else {
+                healthy++
+            }
+            inFlight += a.optInt("in_flight", 0)
+        }
+        val total = if (accounts.has("total")) accounts.optInt("total", list.length()) else list.length()
+        val todayTokens = summary.optDouble("today_tokens", 0.0)
+        val todayRequests = summary.optInt("today_requests", 0)
+        val failures = summary.optJSONObject("failures") ?: JSONObject()
+        val todayErrors = failures.optInt("today_4xx", 0) + failures.optInt("today_5xx", 0)
+        val rate = if (todayRequests > 0) {
+            (todayRequests - todayErrors) * 100.0 / todayRequests
+        } else {
+            0.0
+        }
+        var dailyTokens = 0.0
+        for (i in 0 until series.length()) {
+            val row = series.optJSONObject(i) ?: continue
+            dailyTokens += row.optDouble("prompt_tokens", 0.0) + row.optDouble("completion_tokens", 0.0)
+        }
+        val used = if (dailyTokens > 0) dailyTokens else todayTokens
+        return JSONObject().apply {
+            put("site", WbPrefs.siteName(context))
+            put("url", WbPrefs.url(context))
+            put("total", total)
+            put("healthy", healthy)
+            put("cooling", cooling)
+            put("disabled", disabled)
+            put("paused", paused)
+            put("in_flight", inFlight)
+            put("today_tokens", todayTokens)
+            put("today_requests", todayRequests)
+            put("today_errors", todayErrors)
+            put("success_rate", rate)
+            put("model", "")
+            put("capacity", 0.0)
+            put("used", used)
+            put("unlimited", 0)
+            put("version", versions.optString("manager", ""))
+            put("updated_at", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.CHINA).format(Date()))
         }
     }
 
@@ -451,23 +545,36 @@ class WbWorker(context: Context, params: WorkerParameters) : Worker(context, par
         }
     }
 
-    private fun httpGet(url: String, key: String): JSONObject {
+    private fun httpRead(url: String, authType: String, token: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15000
         conn.readTimeout = 20000
         conn.requestMethod = "GET"
         conn.setRequestProperty("Accept", "application/json")
-        if (key.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $key")
+        if (token.isNotEmpty()) {
+            if (authType == "cookie") {
+                val cookie = if (token.startsWith("wb_session=")) token else "wb_session=$token"
+                conn.setRequestProperty("Cookie", cookie)
+            } else {
+                conn.setRequestProperty("Authorization", "Bearer $token")
+            }
+        }
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) throw IllegalStateException("HTTP $code")
-            return JSONObject(text)
+            return text
         } finally {
             conn.disconnect()
         }
     }
+
+    private fun httpGet(url: String, authType: String, token: String): JSONObject =
+        JSONObject(httpRead(url, authType, token))
+
+    private fun httpGetArray(url: String, authType: String, token: String): JSONArray =
+        JSONArray(httpRead(url, authType, token))
 
     companion object {
         private const val UNIQUE_NAME = "wb_periodic"

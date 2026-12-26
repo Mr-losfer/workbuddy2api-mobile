@@ -1,39 +1,44 @@
 {
-  "version": "1.1.1",
-  "versionCode": 3,
+  "version": "1.2.0",
+  "versionCode": 4,
   "min_supported": 1,
-  "date": "2026-12-15",
-  "apk_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/download/v1.1.1/wb-panel-1.1.1.apk",
-  "release_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/tag/v1.1.1",
-  "size": 57014281,
-  "notes": "补齐消耗积分展示：首页今日消耗积分、用量页积分消耗卡片（按区间 / 平台 / 账号 / 模型）、账号页区间消耗；修复多平台计费单位不同时消耗积分不显示的问题。",
+  "date": "2026-12-27",
+  "apk_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/download/v1.2.0/wb-panel-1.2.0.apk",
+  "release_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/tag/v1.2.0",
+  "size": 57542791,
+  "notes": "多站点模式重构：新增 ithtelab/workbuddy-manager 支持，按仓库名区分模式、自动识别、双鉴权、数据反射到现有页面，老站点零迁移。",
   "changelog": [
     {
+      "type": "feature",
+      "text": "新增 workbuddy-manager 模式：按仓库名区分站点模式，自动识别（/api/healthz）+ 手动选择，老站点零迁移、密钥与布局不变",
+      "highlight": true
+    },
+    {
+      "type": "feature",
+      "text": "manager 数据反射到现有页面：账号池、用量趋势、积分消耗、请求明细、模型目录统一展示；桌面小组件与后台告警按当前模式归一化取数",
+      "highlight": true
+    },
+    {
+      "type": "feature",
+      "text": "manager 双鉴权：支持 wbt_ 访问令牌与用户名/密码登录换取会话 Cookie，凭据分站保存在系统 KeyStore",
+      "highlight": true
+    },
+    {
       "type": "fix",
-      "text": "修复多平台（WorkBuddy / TraeWork / Qoder / 商汤小浣熊）计费单位不同时消耗积分显示为空的问题，改为读取 credit_by_unit / credit_by_account / credit_by_model，按平台分开统计、互不相加",
+      "text": "缺失能力优雅降级：平台账号、积分包/流水、可用量估算等未提供的能力显示明确不支持提示，不产生 404 告警",
       "highlight": true
     },
     {
       "type": "feature",
-      "text": "首页新增「今日消耗积分」：模型可用量卡片与用量趋势卡片直接展示今日各平台消耗积分，模型消耗卡片显示近 7 天模型消耗积分",
-      "highlight": true
-    },
-    {
-      "type": "feature",
-      "text": "用量页新增「积分消耗」卡片：按所选时间范围（今天 / 24 小时 / 3 天 / 7 天 / 30 天 / 全部）汇总总消耗积分、已扣费样本与积分/1M token，支持按账号 / 按模型查看明细并展开全部",
-      "highlight": true
-    },
-    {
-      "type": "feature",
-      "text": "账号页支持切换今日 / 近 7 天 / 近 30 天 / 全部消耗统计：顶部显示全站区间消耗，每张账号卡片与详情页显示对应账号的区间消耗"
-    },
-    {
-      "type": "feature",
-      "text": "用量明细（模型 / 账号 / 密钥）逐行展示消耗积分；平台账号卡片与详情显示历史累计消耗（含已知扣费次数）"
+      "text": "manager 账号一键签到、单号签到、刷新积分与测活；运行日志页以任务日志/签到日志替代"
     },
     {
       "type": "ui",
-      "text": "新增积分消耗、模型消耗积分、用量明细 3 张界面截图，同步更新 README 与更新日志"
+      "text": "站点胶囊显示模式标签，网页版入口与设置页按模式自适应；新增 manager 模式界面截图"
+    },
+    {
+      "type": "fix",
+      "text": "修复 golden 截图测试因日期推移产生的时间漂移，长期保证回归稳定"
     }
   ]
 }

@@ -35,6 +35,7 @@ class AppState extends ChangeNotifier {
   UsageData todayUsage = UsageData.empty;
   UsageData weekUsage = UsageData.empty;
   RequestMetrics metrics = RequestMetrics.empty;
+  RealtimeStats realtime = RealtimeStats.empty;
   List<AiModel> models = [];
   List<RequestEvent> requestLogs = [];
   ProvidersData providersData = ProvidersData.empty;
@@ -82,6 +83,13 @@ class AppState extends ChangeNotifier {
       homeOrder.where((s) => !hiddenSections.contains(s)).toList();
 
   CapacityEstimate get capacity {
+    // manager 无 model_costs，统一按今日平均积分单价估算。
+    if (site?.isManager == true) {
+      return CapacityEstimate.fromDailyAverage(
+        overview: overview,
+        today: todayUsage,
+      );
+    }
     final id = capacityModel.isNotEmpty
         ? capacityModel
         : CapacityEstimate.pickDefaultModel(
@@ -242,6 +250,7 @@ class AppState extends ChangeNotifier {
     todayUsage = UsageData.empty;
     weekUsage = UsageData.empty;
     metrics = RequestMetrics.empty;
+    realtime = RealtimeStats.empty;
     requestLogs = [];
     models = [];
     providersData = ProvidersData.empty;
@@ -280,6 +289,12 @@ class AppState extends ChangeNotifier {
         final list = await client.models();
         if (list.isNotEmpty) models = list;
       } catch (_) {}
+      // 实时运行状态为可选能力，失败不影响主数据
+      try {
+        realtime = await client.realtime();
+      } catch (_) {
+        realtime = RealtimeStats.empty;
+      }
       if (capacityModel.isEmpty) {
         capacityModel = CapacityEstimate.pickDefaultModel(
           todayUsage,

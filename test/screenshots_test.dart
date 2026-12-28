@@ -16,7 +16,6 @@ import 'package:wb_panel/ui/pages/logs_page.dart';
 import 'package:wb_panel/ui/pages/models_page.dart';
 import 'package:wb_panel/ui/pages/onboarding_page.dart';
 import 'package:wb_panel/ui/pages/providers_page.dart';
-import 'package:wb_panel/ui/pages/settings_page.dart';
 import 'package:wb_panel/ui/pages/shell_page.dart';
 import 'package:wb_panel/ui/pages/update_sheet.dart';
 import 'package:wb_panel/ui/theme/app_theme.dart';
@@ -363,6 +362,23 @@ void main() {
     state.weekUsage = week;
     state.debugUsageCache[RangePresetStrings.today] = today;
     state.debugUsageCache[RangePresetStrings.d7] = week;
+    // 注入只读 realtime 快照，展示 manager 首页实时运行状态卡片。
+    state.realtime = const RealtimeStats(
+      available: true,
+      clientInflight: 2,
+      inflight: 2,
+      rpm60: 10,
+      rpm5m: 7.6,
+      rpm3m: 10.7,
+      peakConcurrency: 5,
+      peakRpm: 36,
+      capacity: 9,
+      healthy: 2,
+      sticky: 15,
+      rpmSeries: [0, 0, 3, 5, 8, 6, 4, 7, 9, 10, 8, 6],
+      concurrencySeries: [2, 3, 4, 3, 2, 3, 4, 5, 3, 2, 2, 2],
+      updatedAt: 1798481724,
+    );
     await _shoot(tester, _frame(state, const ShellPage(autoCheck: false)), '18_manager_home');
   });
 }

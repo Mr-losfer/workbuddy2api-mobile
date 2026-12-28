@@ -60,7 +60,17 @@ class Fmt {
 
   static DateTime? parseTime(String? raw) {
     if (raw == null || raw.isEmpty) return null;
-    final t = DateTime.tryParse(raw);
+    final s = raw.trim();
+    // 上游 manager 的 ts 是 Unix 秒整数（10 位）或毫秒整数（11~13 位），
+    // 也可能以纯数字字符串透传；统一按本地时间解析，避免回退成「—」。
+    if (RegExp(r'^\d{10,13}$').hasMatch(s)) {
+      final epoch = int.parse(s);
+      final t = s.length <= 10
+          ? DateTime.fromMillisecondsSinceEpoch(epoch * 1000)
+          : DateTime.fromMillisecondsSinceEpoch(epoch);
+      return t.year <= 1 ? null : t.toLocal();
+    }
+    final t = DateTime.tryParse(s);
     if (t == null) return null;
     // Go 的零值时间当作「无」
     if (t.year <= 1) return null;

@@ -30,9 +30,10 @@ class ManagerAdapter implements BackendAdapter {
   @override
   SiteMode get mode => SiteMode.manager;
 
-  /// 仅运行日志以 `task-logs` / `checkin-logs` 替代频道可用，其余能力全部关闭。
+  /// 运行日志以 `task-logs` / `checkin-logs` 替代；首页「模型可用量」按今日均价折算可用。
   @override
-  bool supports(Capability c) => c == Capability.logs;
+  bool supports(Capability c) =>
+      c == Capability.logs || c == Capability.capacity;
 
   Future<dynamic> _get(String path, {Map<String, dynamic>? query}) =>
       _client.requestGet(path, query: query);
@@ -49,8 +50,14 @@ class ManagerAdapter implements BackendAdapter {
       _get('accounts'),
       _get('stats/summary'),
       _get('system/versions'),
+      _fetchSnapshotCredits(),
     ]);
-    return _mapOverview(_asMap(res[0]), _asMap(res[1]), _asMap(res[2]));
+    return _mapOverview(
+      _asMap(res[0]),
+      _asMap(res[1]),
+      _asMap(res[2]),
+      res[3] as Map<String, double>,
+    );
   }
 
   @override
@@ -58,18 +65,43 @@ class ManagerAdapter implements BackendAdapter {
     final res = await Future.wait([
       _get('stats/summary'),
       _get('accounts'),
+      _fetchSnapshotCredits(),
     ]);
-    return _mapOverview(_asMap(res[1]), _asMap(res[0]), const {});
+    return _mapOverview(
+      _asMap(res[1]),
+      _asMap(res[0]),
+      const {},
+      res[2] as Map<String, double>,
+    );
+  }
+
+  /// 只读积分快照：不触发上游余额查询；失败时返回空映射，回退 `/api/accounts`。
+  Future<Map<String, double>> _fetchSnapshotCredits() async {
+    try {
+      final res = _asMap(await _get('accounts/credits-snapshot'));
+      final out = <String, double>{};
+      for (final e in _asList(res['accounts'])) {
+        if (e is! Map<String, dynamic> || e['known'] == false) continue;
+        final uid = _str(e['uid']);
+        final credits = _double(e['credits']);
+        if (uid == null || uid.isEmpty || credits == null) continue;
+        out[uid] = credits;
+      }
+      return out;
+    } catch (_) {
+      return const <String, double>{};
+    }
   }
 
   Overview _mapOverview(
     Map<String, dynamic> accounts,
     Map<String, dynamic> summary,
     Map<String, dynamic> versions,
+    Map<String, double> snapshotCredits,
   ) {
     final items = _asList(accounts['accounts'])
         .whereType<Map<String, dynamic>>()
-        .map(_mapAccount)
+        .map((j) => _mapAccount(j, snapshotCredits))
         .toList();
     var healthy = 0;
     var cooling = 0;
@@ -102,9 +134,16 @@ class ManagerAdapter implements BackendAdapter {
     );
   }
 
-  Account _mapAccount(Map<String, dynamic> j) {
+  Account _mapAccount(
+    Map<String, dynamic> j,
+    Map<String, double> snapshotCredits,
+  ) {
     final uid = _str(j['uid']) ?? _str(j['file']) ?? '';
     final file = _str(j['file']);
+    // `/api/accounts[].credits` 常为未同步的 0；优先用只读快照的真实积分。
+    final fallback = _double(j['credits']);
+    final credits = snapshotCredits[uid] ??
+        ((fallback != null && fallback != 0) ? fallback : null);
     if (uid.isNotEmpty && file != null && file.isNotEmpty) {
       _filenameByUid[uid] = file;
     }
@@ -129,7 +168,7 @@ class ManagerAdapter implements BackendAdapter {
       filename: file,
       nickname: _str(j['nickname']),
       note: _str(j['note']),
-      credits: _double(j['credits']),
+      credits: credits,
       cooling: j['cooling'] == true,
       coolRemainingSec: _int(j['cool_remaining_sec']),
       disabled: disabled,
@@ -477,9 +516,11 @@ class ManagerAdapter implements BackendAdapter {
 
   DateTime? _parseFilterTime(String? raw) {
     if (raw == null || raw.isEmpty) return null;
-    final epoch = int.tryParse(raw);
-    if (epoch != null) return DateTime.fromMillisecondsSinceEpoch(epoch * 1000);
-    return DateTime.tryParse(raw);
+    final s = raw.trim();
+    if (RegExp(r'^\d{10,13}$').hasMatch(s)) {
+      return _epochToLocal(s);
+    }
+    return DateTime.tryParse(s);
   }
 
   RequestEvent _mapRequestEvent(Map<String, dynamic> j) {
@@ -487,7 +528,7 @@ class ManagerAdapter implements BackendAdapter {
     final ok = status >= 200 && status < 300;
     final credit = _double(j['credit']);
     return RequestEvent(
-      time: _str(j['ts']) ?? '',
+      time: _mapTime(j['ts']),
       requestId: 'log_${j['id'] ?? ''}',
       account: _str(j['account']),
       model: _str(j['model']) ?? _str(j['mapped_model']),
@@ -540,6 +581,10 @@ class ManagerAdapter implements BackendAdapter {
     final res = await _get('system/versions');
     return {'version': _str(_asMap(res)['manager']) ?? ''};
   }
+
+  @override
+  Future<RealtimeStats> realtime() async =>
+      RealtimeStats.fromJson(_asMap(await _get('stats/realtime')));
 
   // ---------------------------------------------------------------- 写操作
 
@@ -667,6 +712,31 @@ int? _int(dynamic v) =>
     v is num ? v.toInt() : (v is String ? int.tryParse(v) : null);
 double? _double(dynamic v) =>
     v is num ? v.toDouble() : (v is String ? double.tryParse(v) : null);
+
+/// 10 位按 Unix 秒、11~13 位按 Unix 毫秒，转换为本地时间。
+DateTime? _epochToLocal(String digits) {
+  final epoch = int.tryParse(digits);
+  if (epoch == null || digits.length < 10 || digits.length > 13) return null;
+  return digits.length <= 10
+      ? DateTime.fromMillisecondsSinceEpoch(epoch * 1000)
+      : DateTime.fromMillisecondsSinceEpoch(epoch);
+}
+
+/// 把上游 `ts` 统一成可被 `Fmt.parseTime` / `DateTime.tryParse` 解析的本地 ISO 串。
+String _mapTime(dynamic raw) {
+  if (raw is num) {
+    final digits = raw.toInt().toString();
+    return _epochToLocal(digits)?.toIso8601String() ?? '';
+  }
+  if (raw is String) {
+    final s = raw.trim();
+    if (RegExp(r'^\d{10,13}$').hasMatch(s)) {
+      return _epochToLocal(s)?.toIso8601String() ?? s;
+    }
+    return s;
+  }
+  return '';
+}
 
 class _AccountUsageAgg {
   int requests = 0;

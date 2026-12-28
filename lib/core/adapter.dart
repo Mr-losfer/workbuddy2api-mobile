@@ -89,10 +89,14 @@ abstract class BackendAdapter {
   Future<List<LogEntry>> logs();
 
   Future<Overview> testConnection();
+
+  /// 可选能力：manager 实时运行状态；panel 与未提供该接口的实现默认不支持。
+  Future<RealtimeStats> realtime() async =>
+      throw UnsupportedException('realtime', mode);
 }
 
 /// `workbuddy2api-panel` 适配器：逐方法委托现有 [ApiClient]，全能力支持。
-class PanelAdapter implements BackendAdapter {
+class PanelAdapter extends BackendAdapter {
   PanelAdapter(this.client);
 
   final ApiClient client;

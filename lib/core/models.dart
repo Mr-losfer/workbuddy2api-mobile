@@ -906,6 +906,73 @@ class RequestMetrics {
       );
 }
 
+/// manager `GET /api/stats/realtime` 的实时运行状态快照。
+/// panel 无此接口，由 [BackendAdapter.realtime] 默认实现抛 UnsupportedException。
+class RealtimeStats {
+  final bool available;
+  final int clientInflight;
+  final int inflight;
+  final double rpm60;
+  final double rpm5m;
+  final double rpm3m;
+  final int peakConcurrency;
+  final int peakRpm;
+  final int capacity;
+  final int healthy;
+  final int sticky;
+  final List<double> rpmSeries;
+  final List<double> concurrencySeries;
+
+  /// 上游 `updated_at`（Unix 秒整数）。
+  final int updatedAt;
+
+  const RealtimeStats({
+    this.available = false,
+    this.clientInflight = 0,
+    this.inflight = 0,
+    this.rpm60 = 0,
+    this.rpm5m = 0,
+    this.rpm3m = 0,
+    this.peakConcurrency = 0,
+    this.peakRpm = 0,
+    this.capacity = 0,
+    this.healthy = 0,
+    this.sticky = 0,
+    this.rpmSeries = const [],
+    this.concurrencySeries = const [],
+    this.updatedAt = 0,
+  });
+
+  static const empty = RealtimeStats();
+
+  factory RealtimeStats.fromJson(Map<String, dynamic> j) {
+    final peaks = j['peaks'] is Map<String, dynamic>
+        ? j['peaks'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    final series = j['series'] is Map<String, dynamic>
+        ? j['series'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    List<double> nums(dynamic v) =>
+        _l(v).map(_d).whereType<double>().toList();
+    return RealtimeStats(
+      available: _b(j['available']),
+      clientInflight: _i(j['client_inflight']) ?? 0,
+      inflight: _i(j['inflight']) ?? 0,
+      rpm60: _d(j['rpm_60']) ?? 0,
+      rpm5m: _d(j['rpm_5m']) ?? 0,
+      rpm3m: _d(j['rpm_3m']) ?? 0,
+      peakConcurrency: _i(peaks['concurrency']) ?? 0,
+      peakRpm: _i(peaks['rpm']) ?? 0,
+      capacity: _i(j['capacity']) ?? 0,
+      healthy: _i(j['healthy']) ?? 0,
+      sticky: _i(j['sticky']) ?? 0,
+      rpmSeries: nums(series['rpm']),
+      concurrencySeries: nums(series['concurrency']),
+      updatedAt: _i(j['updated_at']) ?? 0,
+    );
+  }
+}
+
 class AiModel {
   final String id;
   final String? name;

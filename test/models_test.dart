@@ -23,6 +23,18 @@ void main() {
     });
   });
 
+  test('Fmt.parseTime 兼容 10~13 位 Unix 时间戳与 Go 零值', () {
+    final sec = DateTime.utc(2026, 12, 20, 10).millisecondsSinceEpoch ~/ 1000;
+    final ms = DateTime.utc(2026, 12, 20, 10).millisecondsSinceEpoch;
+    for (final raw in [sec, '$sec', ms, '$ms']) {
+      expect(Fmt.parseTime('$raw')?.toUtc(), DateTime.utc(2026, 12, 20, 10));
+    }
+    expect(Fmt.parseTime('0001-01-01T00:00:00Z'), isNull);
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 30;
+    expect(Fmt.time('$nowSec'), matches(r'^\d{2}:\d{2}$'));
+    expect(Fmt.ago('$nowSec'), '刚刚');
+  });
+
   test('Account 解析模型级限额、到期、屏蔽与测活字段', () {
     final a = Account.fromJson({
       'uid': 'uid_1',

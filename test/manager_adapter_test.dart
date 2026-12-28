@@ -141,6 +141,43 @@ Map<String, dynamic> get _fixtures => {
           },
         ],
       },
+      '/api/accounts/credits-snapshot': {
+        'snapshot_at': 1798481652,
+        'count': 3,
+        'known_count': 3,
+        'active_count': 3,
+        'accounts': [
+          {'uid': 'u1', 'credits': 1500, 'known': true, 'active': true},
+          {'uid': 'u2', 'credits': 800, 'known': true, 'active': true},
+          {'uid': 'u3', 'credits': 300, 'known': false, 'active': true},
+        ],
+      },
+      '/api/stats/realtime': {
+        'available': true,
+        'days': 1,
+        'updated_at': 1798481724,
+        'client_inflight': 2,
+        'rpm_60': 10,
+        'rpm_5m': 7.6,
+        'rpm_3m': 10.7,
+        'peaks': {'concurrency': 5, 'rpm': 36, 'samples': 1406},
+        'series': {
+          'window': 180,
+          'step': 15,
+          'start': 1798481550,
+          'end': 1798481730,
+          'rpm': [0, 0, 3, 5, 8, 6],
+          'concurrency': [2, 3, 4, 3, 2, 3],
+        },
+        'inflight': 2,
+        'busy_accounts': 1,
+        'accounts_total': 3,
+        'per_account_limit': 3,
+        'capacity': 9,
+        'full_accounts': 0,
+        'healthy': 2,
+        'sticky': 15,
+      },
       '/api/stats/summary': {
         'today_requests': 10,
         'today_tokens': 5000,
@@ -198,7 +235,7 @@ Map<String, dynamic> get _fixtures => {
         'items': [
           {
             'id': 11,
-            'ts': '2026-12-20T10:00:00Z',
+            'ts': DateTime.utc(2026, 12, 20, 10).millisecondsSinceEpoch ~/ 1000,
             'status': 200,
             'model': 'm1',
             'mapped_model': 'mapped-m1',
@@ -293,7 +330,98 @@ void main() {
         expect(mock.paths, contains('GET /api/accounts'));
         expect(mock.paths, contains('GET /api/stats/summary'));
         expect(mock.paths, contains('GET /api/system/versions'));
+        expect(mock.paths, contains('GET /api/accounts/credits-snapshot'));
         expect(mock.authHeaders.every((h) => h == 'Bearer wbt_test'), isTrue);
+      });
+    });
+
+    test('credits-snapshot 按 uid 覆盖积分，known=false 与 0 回退为 null', () async {
+      await _withManager((mock, base) async {
+        final adapter = ManagerAdapter(baseUrl: base, credential: 'wbt_test');
+        final o = await adapter.overview();
+        // u1 快照 1500 覆盖 /api/accounts 的 1200；u2 快照补齐缺失积分
+        expect(o.accounts[0].credits, 1500);
+        expect(o.accounts[1].credits, 800);
+        // u3 known=false 被忽略且无 /api/accounts 回退值
+        expect(o.accounts[2].credits, isNull);
+        expect(o.totalCredits, 2300); // 排除禁用账号 u3
+
+        // testConnection 同样走只读快照，不触发上游余额查询
+        final conn = await adapter.testConnection();
+        expect(conn.accounts.first.credits, 1500);
+        expect(mock.paths.where((p) => p.contains('credits?force=true')), isEmpty);
+
+        // 无快照且 /api/accounts[].credits 为 0 时显示「—」（null），不误导为 0
+        mock.fixtures.remove('/api/accounts/credits-snapshot');
+        final accounts = Map<String, dynamic>.from(mock.fixtures['/api/accounts'] as Map);
+        final list = (accounts['accounts'] as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+        list[0]['credits'] = 0;
+        accounts['accounts'] = list;
+        mock.fixtures['/api/accounts'] = accounts;
+        final fallback = await adapter.overview();
+        expect(fallback.accounts.first.credits, isNull);
+        expect(fallback.totalCredits, 0);
+      });
+    });
+
+    test('ts 为 Unix 秒 / 毫秒整数或纯数字字符串时转为本地 ISO 时间', () async {
+      await _withManager((mock, base) async {
+        final adapter = ManagerAdapter(baseUrl: base, credential: 'wbt_test');
+        final m = await adapter.requestMetrics();
+        final first = m.recent.first;
+        final parsed = DateTime.parse(first.time);
+        expect(parsed.toUtc(), DateTime.utc(2026, 12, 20, 10));
+        expect(parsed.year, DateTime.now().year);
+        // _mapRequestMetrics 内部同样受益
+        expect(m.recent.last.time, '2026-12-20T09:00:00Z');
+
+        final sec = DateTime.utc(2026, 12, 20, 10).millisecondsSinceEpoch ~/ 1000;
+        final ms = DateTime.utc(2026, 12, 20, 10).millisecondsSinceEpoch;
+        for (final raw in [sec, '$sec', ms, '$ms']) {
+          final logs = Map<String, dynamic>.from(mock.fixtures['/api/logs'] as Map);
+          final items = (logs['items'] as List)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          items[0]['ts'] = raw;
+          logs['items'] = items;
+          mock.fixtures['/api/logs'] = logs;
+          final ev = await adapter.requestLogs(limit: 5);
+          expect(DateTime.parse(ev.first.time).toUtc(), DateTime.utc(2026, 12, 20, 10),
+              reason: 'raw=$raw');
+        }
+      });
+    });
+
+    test('manager realtime 映射，panel realtime 抛 UnsupportedException', () async {
+      await _withManager((mock, base) async {
+        final manager = ManagerAdapter(baseUrl: base, credential: 'wbt_test');
+        final rt = await manager.realtime();
+        expect(mock.paths, contains('GET /api/stats/realtime'));
+        expect(rt.available, isTrue);
+        expect(rt.clientInflight, 2);
+        expect(rt.inflight, 2);
+        expect(rt.rpm60, 10);
+        expect(rt.rpm5m, 7.6);
+        expect(rt.rpm3m, 10.7);
+        expect(rt.peakConcurrency, 5);
+        expect(rt.peakRpm, 36);
+        expect(rt.capacity, 9);
+        expect(rt.healthy, 2);
+        expect(rt.sticky, 15);
+        expect(rt.rpmSeries, [0, 0, 3, 5, 8, 6]);
+        expect(rt.concurrencySeries, [2, 3, 4, 3, 2, 3]);
+        expect(rt.updatedAt, 1798481724);
+        expect(RealtimeStats.empty.available, isFalse);
+
+        final panel = PanelAdapter(
+          ApiClient(baseUrl: base, apiKey: 'sk-panel', root: '/panel/api'),
+        );
+        await expectLater(
+          panel.realtime(),
+          throwsA(isA<UnsupportedException>()),
+        );
       });
     });
 
@@ -425,7 +553,9 @@ void main() {
         final adapter = ManagerAdapter(baseUrl: base, credential: 'wbt_test');
         expect(adapter.mode, SiteMode.manager);
         expect(adapter.supports(Capability.logs), isTrue);
-        for (final c in Capability.values.where((c) => c != Capability.logs)) {
+        expect(adapter.supports(Capability.capacity), isTrue);
+        for (final c in Capability.values
+            .where((c) => c != Capability.logs && c != Capability.capacity)) {
           expect(adapter.supports(c), isFalse, reason: c.name);
         }
         await expectLater(

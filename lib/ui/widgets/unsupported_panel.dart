@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 
 /// 当前站点模式的小标签，仅 manager 或多模式共存时展示。
@@ -13,18 +14,23 @@ class ModeBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final colors = context.colors;
+    final c = mode == SiteMode.manager ? colors.success : scheme.primary;
+    final label = mode == SiteMode.manager ? 'MANAGER' : 'PANEL';
     return Container(
       padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 9, vertical: dense ? 2 : 4),
       decoration: BoxDecoration(
-        color: scheme.primary.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(6),
+        color: c.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: c.withOpacity(0.22)),
       ),
       child: Text(
-        mode.value,
+        label,
         style: TextStyle(
-          fontSize: dense ? 9 : 11,
+          fontSize: dense ? 9 : 10.5,
           fontWeight: FontWeight.w700,
-          color: scheme.primary,
+          letterSpacing: 0.4,
+          color: c,
         ),
       ),
     );

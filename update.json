@@ -1,44 +1,36 @@
 {
-  "version": "1.2.0",
-  "versionCode": 4,
+  "version": "1.2.1",
+  "versionCode": 5,
   "min_supported": 1,
-  "date": "2026-12-27",
-  "apk_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/download/v1.2.0/wb-panel-1.2.0.apk",
-  "release_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/tag/v1.2.0",
-  "size": 57542791,
-  "notes": "多站点模式重构：新增 ithtelab/workbuddy-manager 支持，按仓库名区分模式、自动识别、双鉴权、数据反射到现有页面，老站点零迁移。",
+  "date": "2026-12-29",
+  "apk_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/download/v1.2.1/wb-panel-1.2.1.apk",
+  "release_url": "https://github.com/Mr-losfer/workbuddy2api-mobile/releases/tag/v1.2.1",
+  "size": 57641043,
+  "notes": "修复 manager 请求记录时间与账号余额积分显示，首页模型可用量改为今日用量积分置顶并支持双平台，manager 模式新增实时并发/RPM 卡片。",
   "changelog": [
     {
-      "type": "feature",
-      "text": "新增 workbuddy-manager 模式：按仓库名区分站点模式，自动识别（/api/healthz）+ 手动选择，老站点零迁移、密钥与布局不变",
-      "highlight": true
-    },
-    {
-      "type": "feature",
-      "text": "manager 数据反射到现有页面：账号池、用量趋势、积分消耗、请求明细、模型目录统一展示；桌面小组件与后台告警按当前模式归一化取数",
-      "highlight": true
-    },
-    {
-      "type": "feature",
-      "text": "manager 双鉴权：支持 wbt_ 访问令牌与用户名/密码登录换取会话 Cookie，凭据分站保存在系统 KeyStore",
+      "type": "fix",
+      "text": "修复 workbuddy-manager 请求记录时间显示异常：/api/logs 的 ts 为 Unix 秒时间戳，现正确解析为本地时间",
       "highlight": true
     },
     {
       "type": "fix",
-      "text": "缺失能力优雅降级：平台账号、积分包/流水、可用量估算等未提供的能力显示明确不支持提示，不产生 404 告警",
+      "text": "修复 manager 账号余额积分显示为 0 的问题：改用只读 /api/accounts/credits-snapshot 的真实登记积分（无快照且为 0 时显示「—」）",
       "highlight": true
     },
     {
       "type": "feature",
-      "text": "manager 账号一键签到、单号签到、刷新积分与测活；运行日志页以任务日志/签到日志替代"
+      "text": "首页「模型可用量」重构：首先显示今日用量积分，下方展示总积分、预估能用 token、可撑天数与今日已用；panel / manager 双平台均支持",
+      "highlight": true
+    },
+    {
+      "type": "feature",
+      "text": "manager 模式首页新增「实时运行状态」卡片：当前并发、1 分钟 / 5 分钟 RPM、峰值并发与 RPM、容量、健康账号与近 3 分钟 RPM 走势",
+      "highlight": true
     },
     {
       "type": "ui",
-      "text": "站点胶囊显示模式标签，网页版入口与设置页按模式自适应；新增 manager 模式界面截图"
-    },
-    {
-      "type": "fix",
-      "text": "修复 golden 截图测试因日期推移产生的时间漂移，长期保证回归稳定"
+      "text": "深浅色主题与卡片间距、指标对齐的小微优化，同步更新 4 张界面截图"
     }
   ]
 }

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../core/format.dart';
 import '../core/models.dart';
 
 /// 单个模型的全站「预计可产出 token」估算。
@@ -14,6 +15,9 @@ class CapacityEstimate {
   final double usedTokens;
   final double? credits;
   final double? costPer1k;
+
+  /// 每百万 token 平均积分单价（manager 模式按今日均价折算）。
+  final double? creditsPer1m;
   final int accounts;
   final int samples;
   final int unlimitedAccounts;
@@ -26,6 +30,7 @@ class CapacityEstimate {
     this.usedTokens = 0,
     this.credits,
     this.costPer1k,
+    this.creditsPer1m,
     this.accounts = 0,
     this.samples = 0,
     this.unlimitedAccounts = 0,
@@ -127,6 +132,40 @@ class CapacityEstimate {
       samples: samples,
       unlimitedAccounts: unlimited,
       todayUsedTokens: used,
+      daysLeft: daysLeft,
+    );
+  }
+
+  /// manager 口径：上游没有 `model_costs`，按今日平均积分单价折算全站可用量与可撑天数。
+  ///
+  /// `均价 = todayCredit / todayTokens * 1e6`（积分/1M token），
+  /// `estTokens = totalCredits / 均价 * 1e6`，`daysLeft = totalCredits / todayCredit`。
+  /// 今日无扣费时不臆测，返回空估算（界面显示「—」）。
+  static CapacityEstimate fromDailyAverage({
+    required Overview overview,
+    required UsageData today,
+  }) {
+    final totalCredits = overview.totalCredits;
+    final todayTokens = today.totals.totalTokens.toDouble();
+    final todayCredit =
+        workbuddyCredits(today.totals.creditUnits) ?? today.totals.credits;
+    final creditsPer1m =
+        todayTokens > 0 && todayCredit > 0 ? todayCredit / todayTokens * 1e6 : null;
+    final tokens = creditsPer1m != null && creditsPer1m > 0
+        ? totalCredits / creditsPer1m * 1e6
+        : null;
+    final daysLeft = todayCredit > 0 ? totalCredits / todayCredit : null;
+    final counted = overview.accounts
+        .where((a) => !a.disabled && (a.credits ?? 0) > 0)
+        .length;
+    return CapacityEstimate(
+      modelId: '',
+      tokens: tokens,
+      usedTokens: todayTokens,
+      credits: totalCredits,
+      creditsPer1m: creditsPer1m,
+      accounts: counted,
+      todayUsedTokens: todayTokens,
       daysLeft: daysLeft,
     );
   }

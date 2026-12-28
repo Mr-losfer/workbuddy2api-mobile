@@ -141,8 +141,26 @@ void main() {
       final overview = await manager.overview();
       expect(overview.accounts.length, lessThanOrEqualTo(overview.total));
       for (final a in overview.accounts.take(3)) {
-        print('account: ${a.uid} file=${a.filename} status=${a.status}');
+        print('account: ${a.uid} file=${a.filename} status=${a.status} credits=${a.credits}');
       }
+    }, skip: managerSkip);
+
+    test('requestLogs 时间、credits-snapshot 余额与 realtime 实时状态（仅 GET）', () async {
+      final logs = await manager.requestLogs(limit: 5);
+      expect(logs, isNotEmpty);
+      final t = DateTime.tryParse(logs.first.time);
+      expect(t, isNotNull, reason: 'time=${logs.first.time}');
+      expect(t!.year, DateTime.now().year);
+
+      final overview = await manager.overview();
+      expect(overview.accounts, isNotEmpty);
+      expect(overview.accounts.first.credits, greaterThan(0));
+
+      final rt = await manager.realtime();
+      expect(rt.available, isTrue);
+      expect(rt.rpm60, greaterThanOrEqualTo(0));
+      print('realtime: rpm60=${rt.rpm60} inflight=${rt.clientInflight}/${rt.inflight} '
+          'series=${rt.rpmSeries.length} totalCredits=${overview.totalCredits}');
     }, skip: managerSkip);
   });
 }

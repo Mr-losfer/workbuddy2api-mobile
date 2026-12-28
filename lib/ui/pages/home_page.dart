@@ -52,7 +52,17 @@ class HomePage extends StatelessWidget {
       backgroundColor: Theme.of(context).cardTheme.color,
       child: ReorderableListView.builder(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 26),
-        header: _StatusLine(updatedAt: state.updatedAt, sections: sections.length),
+        header: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _StatusLine(updatedAt: state.updatedAt, sections: sections.length),
+            if (state.site?.isManager == true && state.realtime.available)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _RealtimeCard(stats: state.realtime),
+              ),
+          ],
+        ),
         itemCount: sections.length,
         buildDefaultDragHandles: false,
         onReorder: (oldIndex, newIndex) {
@@ -147,6 +157,140 @@ class _StatusLine extends StatelessWidget {
   }
 }
 
+// ---------------------------------------------------------------- 实时运行状态（manager）
+
+class _RealtimeCard extends StatelessWidget {
+  const _RealtimeCard({required this.stats});
+
+  final RealtimeStats stats;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final colors = context.colors;
+    final rpm = Fmt.credit(stats.rpm60);
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(18, 15, 18, 15),
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          colors.success.withOpacity(0.10),
+          scheme.primary.withOpacity(0.03),
+          (theme.brightness == Brightness.dark ? const Color(0xFF0F141D) : Colors.white),
+        ],
+        stops: const [0, 0.5, 1],
+      ),
+      borderColor: colors.success.withOpacity(0.22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.monitor_heart_rounded, size: 17, color: colors.success),
+              const SizedBox(width: 6),
+              Text('实时运行状态',
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+              const Spacer(),
+              Pill(label: '健康 ${stats.healthy}', color: colors.success, dense: true),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _MiniStat(
+                  label: '当前并发',
+                  value: '${stats.clientInflight} / ${stats.inflight}',
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: _MiniStat(label: '1 分钟 RPM', value: rpm)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _MiniStat(
+                  label: '5 分钟 RPM',
+                  value: Fmt.credit(stats.rpm5m),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _MiniStat(
+                  label: '峰值并发 / 峰值 RPM',
+                  value: '${stats.peakConcurrency} / ${stats.peakRpm}',
+                  valueFontSize: 12.5,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _MiniStat(
+                  label: '容量 / 健康 / 黏性',
+                  value: '${stats.capacity} / ${stats.healthy} / ${stats.sticky}',
+                  valueFontSize: 12.5,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Text('近 3 分钟 RPM 走势', style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5)),
+              const Spacer(),
+              Text('峰值 ${stats.peakRpm}', style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _RpmBars(stats.rpmSeries, colors.success),
+        ],
+      ),
+    );
+  }
+}
+
+class _RpmBars extends StatelessWidget {
+  const _RpmBars(this.values, this.color);
+
+  final List<double> values;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = values.isEmpty ? const <double>[0] : values;
+    final max = data.fold<double>(0, (m, v) => v > m ? v : m);
+    final peak = max <= 0 ? 1.0 : max;
+    return Container(
+      height: 40,
+      alignment: Alignment.bottomCenter,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          for (final v in data) ...[
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                child: Container(
+                  height: (v / peak * 38).clamp(2.0, 38.0),
+                  decoration: BoxDecoration(
+                    color: color.withOpacity(0.30 + 0.70 * (v / peak).clamp(0.0, 1.0)),
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(2.5)),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 // ---------------------------------------------------------------- 模型可用量
 
 class _CapacityCard extends StatelessWidget {
@@ -159,7 +303,8 @@ class _CapacityCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final cap = state.capacity;
-    final todayConsumed = workbuddyCredits(state.todayUsage.totals.creditUnits);
+    final isManager = state.site?.isManager == true;
+    final units = state.todayUsage.totals.creditUnits;
     final modelLabel = cap.modelId.isEmpty
         ? '选择模型'
         : (state.models.where((m) => m.bareId == cap.modelId).firstOrNull?.displayName ??
@@ -186,42 +331,49 @@ class _CapacityCard extends StatelessWidget {
               const SizedBox(width: 6),
               Text('模型可用量', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
               const Spacer(),
-              _ModelChip(
-                label: modelLabel,
-                onTap: () => _showModelPicker(context, state),
-              ),
+              if (isManager)
+                const Pill(label: '按今日均价', dense: true)
+              else
+                _ModelChip(
+                  label: modelLabel,
+                  onTap: () => _showModelPicker(context, state),
+                ),
             ],
           ),
           const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(
-                CapacityEstimate.magnitude(cap.tokens),
-                style: AppTheme.numeric(context, size: 38,
-                    color: cap.hasData ? scheme.onSurface : theme.textTheme.bodySmall?.color),
-              ),
-              const SizedBox(width: 8),
-              if (cap.hasData) ...[
-                Text('token', style: theme.textTheme.bodySmall?.copyWith(fontSize: 13)),
-                const Spacer(),
-                Pill(
-                  label: '全站剩余',
-                  color: scheme.primary,
-                  dense: true,
-                  icon: Icons.stacked_line_chart_rounded,
+          // 主视觉：今日用量积分（多平台不可相加，紧凑逐项展示）
+          Text('今日消耗积分', style: theme.textTheme.labelSmall?.copyWith(fontSize: 11)),
+          const SizedBox(height: 5),
+          if (units.length > 1)
+            CreditUnitsChips(
+              units: units,
+              emptyText: '暂无扣费',
+              alignment: WrapAlignment.start,
+            )
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  units.isEmpty ? '—' : Fmt.credit(units.first.credits),
+                  style: AppTheme.numeric(
+                    context,
+                    size: 38,
+                    color: units.isEmpty ? theme.textTheme.bodySmall?.color : scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  units.isEmpty
+                      ? ''
+                      : (units.first.unitKey == 'workbuddy:credits'
+                          ? '积分'
+                          : units.first.unitLabel),
+                  style: theme.textTheme.bodySmall?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ],
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(
-            cap.hasData
-                ? '${cap.accounts} 个账号今日剩余额度，按实测单价折算'
-                : '等待该模型的真实请求样本后自动估算',
-            style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
-          ),
+            ),
           const SizedBox(height: 16),
           Row(
             children: [
@@ -246,20 +398,44 @@ class _CapacityCard extends StatelessWidget {
           ThinBar(value: (cap.usedPercent ?? 0) / 100, height: 7),
           const SizedBox(height: 16),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _MiniStat(label: '剩余积分', value: Fmt.credit(cap.credits)),
-              _MiniStat(label: '今日消耗积分', value: todayConsumed == null ? '—' : Fmt.credit(todayConsumed)),
-              _MiniStat(
-                label: '中位单价',
-                value: cap.costPer1k == null ? '—' : '${cap.costPer1k!.toStringAsFixed(2)}/1k',
+              Expanded(
+                child: _MiniStat(
+                  label: '总积分',
+                  value: Fmt.credit(state.overview.totalCredits),
+                ),
               ),
-              _MiniStat(
-                label: '可撑天数',
-                value: cap.daysLeft == null || cap.daysLeft! <= 0
-                    ? '—'
-                    : cap.daysLeft! >= 999
-                        ? '999+ 天'
-                        : '${cap.daysLeft!.toStringAsFixed(cap.daysLeft! >= 10 ? 0 : 1)} 天',
+              const SizedBox(width: 12),
+              Expanded(
+                child: _MiniStat(
+                  label: '预估能用',
+                  value: cap.hasData ? '${CapacityEstimate.magnitude(cap.tokens)} token' : '—',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _MiniStat(
+                  label: '可撑天数',
+                  value: _daysLabel(cap.daysLeft),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _MiniStat(
+                  label: isManager ? '今日均价' : '中位单价',
+                  value: isManager
+                      ? (cap.creditsPer1m == null
+                          ? '—'
+                          : '${Fmt.credit(cap.creditsPer1m)} 积分/1M token')
+                      : (cap.costPer1k == null ? '—' : '${cap.costPer1k!.toStringAsFixed(2)}/1k'),
+                  valueFontSize: isManager ? 11.5 : 13,
+                ),
               ),
             ],
           ),
@@ -273,6 +449,12 @@ class _CapacityCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  static String _daysLabel(double? days) {
+    if (days == null || days <= 0) return '—';
+    if (days >= 999) return '999+ 天';
+    return '${days.toStringAsFixed(days >= 10 ? 0 : 1)} 天';
   }
 
   void _showModelPicker(BuildContext context, AppState state) {
@@ -534,29 +716,33 @@ class _BigStat extends StatelessWidget {
 }
 
 class _MiniStat extends StatelessWidget {
-  const _MiniStat({required this.label, required this.value});
+  const _MiniStat({
+    required this.label,
+    required this.value,
+    this.valueFontSize = 13,
+  });
   final String label;
   final String value;
+  final double valueFontSize;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5)),
-          const SizedBox(height: 3),
-          Text(
-            value,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5)),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontSize: valueFontSize,
+            fontWeight: FontWeight.w700,
+            color: theme.colorScheme.onSurface,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
